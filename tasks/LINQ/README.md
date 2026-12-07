@@ -7,7 +7,7 @@
 Перейдите из корня репозитория в папку задания и выполните команды сборки и запуска:
 
 ```shell
-cd tasks/01-store-analytics
+cd tasks/LINQ
 dotnet build StoreAnalytics/StoreAnalytics.csproj -c Release
 dotnet run --project StoreAnalytics/StoreAnalytics.csproj -c Release
 ```
