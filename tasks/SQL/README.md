@@ -4,10 +4,11 @@
 
 ## Создание базы в SSMS
 
-1. Подключитесь к экземпляру SQL Server в SSMS.
-2. Откройте и выполните [01-create-database.sql](01-create-database.sql). Обновите список **Databases**.
-3. Откройте [02-schema-and-data.sql](02-schema-and-data.sql), выберите `NorbitStore` в выпадающем списке базы данных и выполните файл целиком. Он создаст пять таблиц и загрузит демонстрационные данные одной транзакцией.
-4. В той же базе выполните [03-queries.sql](03-queries.sql). Запросы изменения и удаления покажут затронутые строки через `OUTPUT` и откатят изменения.
+1. Если SQL Server и SSMS ещё не установлены, установите их. На Windows для этого могут понадобиться права администратора. [Скачать SQL Server Express](https://www.microsoft.com/en-us/download/details.aspx?id=108836) · [Установить SSMS](https://learn.microsoft.com/en-us/ssms/install/install)
+2. Откройте SSMS. Если локальный экземпляр называется `SQLEXPRESS`, укажите `.\SQLEXPRESS` в поле **Server name**, выберите **Windows Authentication** и нажмите **Connect**. Для другого экземпляра укажите его имя. [Подключение в SSMS](https://learn.microsoft.com/en-us/ssms/quickstarts/ssms-connect)
+3. Через **File → Open → File** откройте [01-create-database.sql](01-create-database.sql) и нажмите **F5**. В **Object Explorer** нажмите правой кнопкой на **Databases** и выберите **Refresh**. В списке появится `NorbitStore`.
+4. Откройте [02-schema-and-data.sql](02-schema-and-data.sql), выберите `NorbitStore` в выпадающем списке базы данных над редактором и нажмите **F5**. Скрипт создаст пять таблиц и загрузит демонстрационные данные одной транзакцией.
+5. Откройте [03-queries.sql](03-queries.sql), снова выберите `NorbitStore` и нажмите **F5**. На вкладке **Results** первая выборка покажет USB-хаб, переходник HDMI и кабель USB-C. Запросы изменения и удаления покажут затронутые строки через `OUTPUT` и откатят изменения.
 
 ## Таблицы и связи
 
