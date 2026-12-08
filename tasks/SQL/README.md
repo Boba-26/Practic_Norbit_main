@@ -1,10 +1,16 @@
 # Работа с реляционной БД
 
-Учебная база `NorbitStore` хранит каталог и заказы интернет-магазина. Предметная область совпадает с заданием по LINQ. Для запуска нужны SQL Server и SQL Server Management Studio (SSMS).
+Учебная база `NorbitStore` хранит каталог и заказы интернет-магазина. Для работы с базой нужен SQL Server. Шаги запуска скриптов и переноса базы ниже описаны для SQL Server Management Studio (SSMS).
+
+Базу и демонстрационные данные также можно развернуть командой `init` из корня репозитория. Настройки подключения и примеры операций с каталогом приведены в [инструкции к CRUD-утилите](CRUD.md).
+
+```powershell
+dotnet run --project tasks/SQL/StoreCrud -- init
+```
 
 ## Создание базы в SSMS
 
-1. Если SQL Server и SSMS ещё не установлены, установите их. На Windows для этого могут понадобиться права администратора. [Скачать SQL Server Express](https://www.microsoft.com/en-us/download/details.aspx?id=108836) · [Установить SSMS](https://learn.microsoft.com/en-us/ssms/install/install)
+1. Если SQL Server и SSMS ещё не установлены, установите их. На Windows для этого могут понадобиться права администратора. [Скачать SQL Server 2022 Express](https://www.microsoft.com/en-us/download/details.aspx?id=108838) · [Установить SSMS](https://learn.microsoft.com/en-us/ssms/install/install)
 2. Откройте SSMS. Если локальный экземпляр называется `SQLEXPRESS`, укажите `.\SQLEXPRESS` в поле **Server name**, выберите **Windows Authentication** и нажмите **Connect**. Для другого экземпляра укажите его имя. [Подключение в SSMS](https://learn.microsoft.com/en-us/ssms/quickstarts/ssms-connect)
 3. Через **File → Open → File** откройте [01-create-database.sql](01-create-database.sql) и нажмите **F5**. В **Object Explorer** нажмите правой кнопкой на **Databases** и выберите **Refresh**. В списке появится `NorbitStore`.
 4. Откройте [02-schema-and-data.sql](02-schema-and-data.sql), выберите `NorbitStore` в выпадающем списке базы данных над редактором и нажмите **F5**. Скрипт создаст пять таблиц и загрузит демонстрационные данные одной транзакцией.
