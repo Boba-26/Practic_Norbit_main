@@ -3,11 +3,13 @@ using Microsoft.Data.SqlClient;
 
 namespace StoreCrud;
 
+/// <summary>Выполняет операции каталога через параметризованные команды ADO.NET.</summary>
 internal sealed class AdoProductStore(string connectionString) : IProductStore
 {
     private const string SelectProducts =
         "SELECT ProductID, CategoryID, SKU, Name, Price, IsActive FROM dbo.Products";
 
+    /// <inheritdoc/>
     public async Task CreateAsync(Product product, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
@@ -20,6 +22,7 @@ internal sealed class AdoProductStore(string connectionString) : IProductStore
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    /// <inheritdoc/>
     public async Task<IReadOnlyList<Product>> ListAsync(CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
@@ -33,6 +36,7 @@ internal sealed class AdoProductStore(string connectionString) : IProductStore
         return products;
     }
 
+    /// <inheritdoc/>
     public async Task<Product?> ReadAsync(int id, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
@@ -43,6 +47,7 @@ internal sealed class AdoProductStore(string connectionString) : IProductStore
         return await reader.ReadAsync(cancellationToken) ? MapProduct(reader) : null;
     }
 
+    /// <inheritdoc/>
     public async Task<bool> UpdateAsync(Product product, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
@@ -57,6 +62,7 @@ internal sealed class AdoProductStore(string connectionString) : IProductStore
         return (int)(await command.ExecuteScalarAsync(cancellationToken))! == 1;
     }
 
+    /// <inheritdoc/>
     public async Task<bool> DeleteAsync(int id, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);

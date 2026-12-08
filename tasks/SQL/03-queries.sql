@@ -9,10 +9,11 @@ WHERE IsActive = 1 AND Price <= 2000.00
 ORDER BY Price DESC, SKU;
 
 -- 2. Продажи по категориям, включая категории без продаж.
+-- DISTINCT исключает повторяющиеся товары после присоединения строк заказов.
 SELECT
     c.Name AS CategoryName,
     COUNT(DISTINCT p.ProductID) AS ProductCount,
-    COALESCE(SUM(oi.Quantity), 0) AS UnitsSold,
+    COALESCE(SUM(CAST(oi.Quantity AS bigint)), 0) AS UnitsSold,
     COALESCE(SUM(oi.Quantity * oi.UnitPrice), 0.00) AS Revenue
 FROM dbo.Categories AS c
 LEFT JOIN dbo.Products AS p ON p.CategoryID = c.CategoryID

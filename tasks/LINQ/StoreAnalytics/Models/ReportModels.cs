@@ -1,5 +1,6 @@
 namespace StoreAnalytics.Models;
 
+/// <summary>Строка каталога после подстановки названий категории и поставщика.</summary>
 public sealed record ProductCatalogItem(
     int Id,
     string Name,
@@ -10,6 +11,7 @@ public sealed record ProductCatalogItem(
     string StockStatus,
     bool IsActive);
 
+/// <summary>Сводка по ассортименту, страница каталога и рейтинг по выручке.</summary>
 public sealed record StoreAnalyticsReport(
     int TotalProducts,
     int ActiveProducts,
@@ -20,6 +22,7 @@ public sealed record StoreAnalyticsReport(
     IReadOnlyList<CategoryStockReport> Categories,
     IReadOnlyList<ProductSalesReport> TopSellingProducts);
 
+/// <summary>Остатки и статистика цен по категории. Для пустой категории показатели цен отсутствуют.</summary>
 public sealed record CategoryStockReport(
     string CategoryName,
     int ProductCount,
@@ -31,6 +34,7 @@ public sealed record CategoryStockReport(
     decimal? MinPrice,
     decimal? MaxPrice);
 
+/// <summary>Продажи товара. Количество заказов учитывает каждый заказ один раз.</summary>
 public sealed record ProductSalesReport(
     int ProductId,
     string ProductName,

@@ -1,5 +1,6 @@
 namespace BookingSystem.Tests;
 
+/// <summary>Моделирует остаток мест и записывает порядок изменений резерва.</summary>
 internal sealed class FakeEventRepository : IEventRepository
 {
     public bool EventExists { get; set; } = true;
@@ -37,6 +38,7 @@ internal sealed class FakeEventRepository : IEventRepository
     }
 }
 
+/// <summary>Хранит сохранённые результаты в памяти для проверок тестов.</summary>
 internal sealed class FakeBookingRepository : IBookingRepository
 {
     public List<Booking> SavedBookings { get; } = new();
@@ -44,6 +46,7 @@ internal sealed class FakeBookingRepository : IBookingRepository
     public void Save(Booking booking) => SavedBookings.Add(booking);
 }
 
+/// <summary>Возвращает заданный исход оплаты и запоминает параметры вызова.</summary>
 internal sealed class FakePaymentService : IPaymentService
 {
     public bool Result { get; set; } = true;
@@ -67,6 +70,7 @@ internal sealed class FakePaymentService : IPaymentService
     }
 }
 
+/// <summary>Возвращает фиксированное время и считает обращения к часам.</summary>
 internal sealed class FakeClock(DateTimeOffset utcNow) : IClock
 {
     public int ReadCount { get; private set; }
@@ -81,6 +85,7 @@ internal sealed class FakeClock(DateTimeOffset utcNow) : IClock
     }
 }
 
+/// <summary>Возвращает фиксированный идентификатор и считает запросы на его создание.</summary>
 internal sealed class FakeBookingIdGenerator(Guid id) : IBookingIdGenerator
 {
     public int CreateCalls { get; private set; }

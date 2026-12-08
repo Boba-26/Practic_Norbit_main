@@ -2,6 +2,7 @@ using StoreAnalytics.Models;
 
 namespace StoreAnalytics.Services;
 
+/// <summary>Рассчитывает складские и торговые показатели по данным магазина в памяти.</summary>
 public static class StoreAnalyticsService
 {
     private const decimal TaxMultiplier = 1.20m;
@@ -22,6 +23,7 @@ public static class StoreAnalyticsService
     /// <param name="pageNumber">Номер страницы, начиная с единицы.</param>
     /// <param name="pageSize">Максимальное число товаров на странице.</param>
     /// <returns>Отчёт по всем исходным данным и одна страница отфильтрованного каталога.</returns>
+    /// <remarks>Фильтры применяются только к странице каталога. В неё входят активные товары в наличии.</remarks>
     /// <exception cref="ArgumentNullException">Одна из входных последовательностей равна <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">Номер или размер страницы меньше единицы.</exception>
     /// <exception cref="ArgumentException">
@@ -120,8 +122,7 @@ public static class StoreAnalyticsService
         int pageNumber,
         int pageSize)
     {
-        IEnumerable<Product> filteredProducts = products;
-        filteredProducts = filteredProducts.Where(product => product.IsActive);
+        IEnumerable<Product> filteredProducts = products.Where(product => product.IsActive && product.StockQuantity > 0);
 
         if (minPrice is decimal minimumPrice)
         {
@@ -144,8 +145,6 @@ public static class StoreAnalyticsService
             filteredProducts = filteredProducts.Where(
                 product => product.Name.Contains(searchTerm, StringComparison.OrdinalIgnoreCase));
         }
-
-        filteredProducts = filteredProducts.Where(product => product.StockQuantity > 0);
 
         var catalogQuery =
             from product in filteredProducts
@@ -184,7 +183,6 @@ public static class StoreAnalyticsService
 
     private static string GetStockStatus(int stockQuantity) => stockQuantity switch
     {
-        0 => "Нет в наличии",
         <= LowStockThreshold => "Мало осталось",
         _ => "В наличии"
     };
@@ -223,10 +221,8 @@ public static class StoreAnalyticsService
             (order, item) => new
             {
                 OrderId = order.Id,
-                OrderDate = order.CreatedAt,
                 item.ProductId,
                 item.Quantity,
-                item.UnitPrice,
                 LineTotal = item.Quantity * item.UnitPrice
             });
 

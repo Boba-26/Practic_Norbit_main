@@ -2,6 +2,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace BookingSystem.Tests;
 
+/// <summary>Проверяет результат бронирования и действия сервиса при оплате и ошибках.</summary>
 [TestClass]
 public sealed class BookingServiceTests
 {
@@ -138,6 +139,9 @@ public sealed class BookingServiceTests
     [DataRow("")]
     [DataRow("   ")]
     [DataRow("customer.example.com")]
+    [DataRow("@")]
+    [DataRow("customer@")]
+    [DataRow("Customer <customer@example.com>")]
     public void CreateBooking_InvalidEmail_RejectsRequestBeforeCallingDependencies(string? email)
     {
         // Arrange

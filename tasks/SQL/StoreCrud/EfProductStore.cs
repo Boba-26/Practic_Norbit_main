@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace StoreCrud;
 
+/// <summary>Сопоставляет модель каталога с существующей схемой SQL Server.</summary>
 internal sealed class StoreDbContext(DbContextOptions<StoreDbContext> options) : DbContext(options)
 {
     public DbSet<Product> Products => Set<Product>();
@@ -20,24 +21,30 @@ internal sealed class StoreDbContext(DbContextOptions<StoreDbContext> options) :
     }
 }
 
+/// <summary>Выполняет операции каталога через EF Core.</summary>
 internal sealed class EfProductStore(string connectionString) : IProductStore
 {
     private readonly StoreDbContext db = new(new DbContextOptionsBuilder<StoreDbContext>()
         .UseSqlServer(connectionString)
         .Options);
 
+    /// <inheritdoc/>
     public async Task CreateAsync(Product product, CancellationToken cancellationToken)
     {
         db.Products.Add(product);
         await db.SaveChangesAsync(cancellationToken);
     }
 
+    /// <inheritdoc/>
     public async Task<IReadOnlyList<Product>> ListAsync(CancellationToken cancellationToken) =>
         await db.Products.AsNoTracking().OrderBy(p => p.Id).ToListAsync(cancellationToken);
 
+    /// <inheritdoc/>
     public Task<Product?> ReadAsync(int id, CancellationToken cancellationToken) =>
         db.Products.AsNoTracking().SingleOrDefaultAsync(p => p.Id == id, cancellationToken);
 
+    /// <inheritdoc/>
+    /// <remarks>Записывает изменения одной командой SQL без предварительного чтения товара.</remarks>
     public async Task<bool> UpdateAsync(Product product, CancellationToken cancellationToken) =>
         await db.Products.Where(p => p.Id == product.Id).ExecuteUpdateAsync(setters => setters
             .SetProperty(p => p.CategoryId, product.CategoryId)
@@ -46,6 +53,7 @@ internal sealed class EfProductStore(string connectionString) : IProductStore
             .SetProperty(p => p.Price, product.Price)
             .SetProperty(p => p.IsActive, product.IsActive), cancellationToken) == 1;
 
+    /// <inheritdoc/>
     public async Task<bool> DeleteAsync(int id, CancellationToken cancellationToken) =>
         await db.Products.Where(p => p.Id == id).ExecuteDeleteAsync(cancellationToken) == 1;
 

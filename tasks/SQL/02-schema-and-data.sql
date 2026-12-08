@@ -5,6 +5,7 @@ SET NOCOUNT ON;
 IF DB_ID() <= 4 OR EXISTS (SELECT 1 FROM sys.tables WHERE is_ms_shipped = 0)
     THROW 50001, N'Выберите пустую пользовательскую базу данных.', 1;
 
+-- Схема и демонстрационные данные устанавливаются целиком в одной транзакции.
 BEGIN TRY
     BEGIN TRANSACTION;
 
@@ -41,6 +42,7 @@ BEGIN TRY
             REFERENCES dbo.Customers (CustomerID)
     );
 
+    -- UnitPrice сохраняет цену на момент заказа независимо от текущей цены товара.
     CREATE TABLE dbo.OrderItems (
         OrderID uniqueidentifier NOT NULL,
         ProductID int NOT NULL,

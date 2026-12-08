@@ -2,6 +2,7 @@ using StoreAnalytics.Models;
 
 namespace StoreAnalytics.Data;
 
+/// <summary>Предоставляет воспроизводимые данные для учебных запросов LINQ.</summary>
 internal static class TestDataFactory
 {
     public const int ElectronicsCategoryId = 1;

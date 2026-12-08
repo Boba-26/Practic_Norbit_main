@@ -3,8 +3,14 @@ using Microsoft.Data.SqlClient;
 
 namespace StoreCrud;
 
+/// <summary>Создаёт учебную базу и загружает схему из ресурса сборки.</summary>
 internal static class DatabaseInitializer
 {
+    /// <summary>Создаёт базу при необходимости и загружает демонстрационную схему в пустую базу.</summary>
+    /// <param name="connectionString">Строка подключения с именем целевой базы.</param>
+    /// <param name="cancellationToken">Токен отмены подключения и выполнения SQL-команд.</param>
+    /// <returns><see langword="true"/> после загрузки схемы или <see langword="false"/>, если все её таблицы уже есть.</returns>
+    /// <exception cref="ArgumentException">Строка подключения не содержит допустимого имени базы.</exception>
     public static async Task<bool> InitializeAsync(string connectionString, CancellationToken cancellationToken)
     {
         var settings = new SqlConnectionStringBuilder(connectionString);
@@ -13,6 +19,7 @@ internal static class DatabaseInitializer
             !string.IsNullOrEmpty(settings.AttachDBFilename))
             throw new ArgumentException("Для init укажите имя базы в параметре Database строки подключения.");
 
+        // Все вызовы init берут блокировку в master и держат её до завершения загрузки схемы.
         settings.InitialCatalog = "master";
         // Закрытие физического соединения освобождает блокировку даже после отмены команды.
         settings.Pooling = false;

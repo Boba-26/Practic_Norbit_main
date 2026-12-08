@@ -1,5 +1,8 @@
+using System.Net.Mail;
+
 namespace BookingSystem;
 
+/// <summary>Управляет резервированием мест, оплатой и сохранением результата бронирования.</summary>
 public sealed class BookingService
 {
     private readonly IEventRepository _eventRepository;
@@ -8,6 +11,13 @@ public sealed class BookingService
     private readonly IClock _clock;
     private readonly IBookingIdGenerator _idGenerator;
 
+    /// <summary>Создаёт сервис с явно заданными зависимостями.</summary>
+    /// <param name="eventRepository">Источник сведений о мероприятиях и свободных местах.</param>
+    /// <param name="bookingRepository">Хранилище результатов бронирования.</param>
+    /// <param name="paymentService">Сервис списания оплаты.</param>
+    /// <param name="clock">Источник времени создания бронирования.</param>
+    /// <param name="idGenerator">Генератор идентификаторов бронирования.</param>
+    /// <exception cref="ArgumentNullException">Одна из зависимостей равна <see langword="null"/>.</exception>
     public BookingService(
         IEventRepository eventRepository,
         IBookingRepository bookingRepository,
@@ -15,13 +25,25 @@ public sealed class BookingService
         IClock clock,
         IBookingIdGenerator idGenerator)
     {
-        _eventRepository = eventRepository;
-        _bookingRepository = bookingRepository;
-        _paymentService = paymentService;
-        _clock = clock;
-        _idGenerator = idGenerator;
+        _eventRepository = eventRepository ?? throw new ArgumentNullException(nameof(eventRepository));
+        _bookingRepository = bookingRepository ?? throw new ArgumentNullException(nameof(bookingRepository));
+        _paymentService = paymentService ?? throw new ArgumentNullException(nameof(paymentService));
+        _clock = clock ?? throw new ArgumentNullException(nameof(clock));
+        _idGenerator = idGenerator ?? throw new ArgumentNullException(nameof(idGenerator));
     }
 
+    /// <summary>Резервирует места, пытается списать оплату и сохраняет результат.</summary>
+    /// <param name="request">Заявка на бронирование от 1 до 10 мест.</param>
+    /// <returns>Сохранённое бронирование со статусом подтверждения или отказа оплаты.</returns>
+    /// <remarks>
+    /// При отказе оплаты резерв снимается до сохранения результата. При исключении платёжного
+    /// сервиса резерв снимается, а исключение передаётся вызывающему коду.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException">Заявка равна <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">Адрес электронной почты имеет недопустимый формат.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Некорректный ID, количество мест или цена.</exception>
+    /// <exception cref="InvalidOperationException">Мероприятие отсутствует или свободных мест недостаточно.</exception>
+    /// <exception cref="OverflowException">Итоговая стоимость превышает диапазон <see cref="decimal"/>.</exception>
     public Booking CreateBooking(BookingRequest request)
     {
         ValidateRequest(request);
@@ -76,9 +98,10 @@ public sealed class BookingService
         ArgumentNullException.ThrowIfNull(request);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(request.EventId, nameof(request.EventId));
 
-        if (string.IsNullOrWhiteSpace(request.CustomerEmail) || !request.CustomerEmail.Contains('@'))
+        if (!MailAddress.TryCreate(request.CustomerEmail, out var address) ||
+            !string.Equals(address.Address, request.CustomerEmail, StringComparison.Ordinal))
         {
-            throw new ArgumentException("Введите email, содержащий @.", nameof(request.CustomerEmail));
+            throw new ArgumentException("Введите адрес электронной почты без имени получателя.", nameof(request.CustomerEmail));
         }
 
         ArgumentOutOfRangeException.ThrowIfLessThan(request.SeatsCount, 1, nameof(request.SeatsCount));

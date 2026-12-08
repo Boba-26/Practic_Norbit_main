@@ -5,9 +5,13 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
 class EmployeeAPI(BaseHTTPRequestHandler):
+    """Эмулирует два маршрута API сотрудников для запросов из Postman."""
+
+    # HTTPServer создаёт обработчик на соединение. Список общий для всех обработчиков.
     employees = []
 
     def respond(self, code, payload):
+        """Отправляет JSON-ответ с длиной тела в байтах UTF-8."""
         body = json.dumps(payload).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -16,12 +20,14 @@ class EmployeeAPI(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        """Возвращает список сотрудников, созданных в текущем сеансе сервера."""
         if self.path != "/api/v1/employees":
             self.respond(404, {"status": "error", "message": "Unknown endpoint"})
             return
         self.respond(200, {"status": "success", "data": self.employees})
 
     def do_POST(self):
+        """Проверяет JSON и добавляет сотрудника после полной валидации."""
         if self.path != "/api/v1/create":
             self.respond(404, {"status": "error", "message": "Unknown endpoint"})
             return
