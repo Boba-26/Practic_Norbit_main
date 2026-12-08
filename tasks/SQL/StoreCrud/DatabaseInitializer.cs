@@ -42,6 +42,7 @@ internal static class DatabaseInitializer
             """, connection) { CommandTimeout = 90 };
         createDatabase.Parameters.Add("@database", SqlDbType.NVarChar, 128).Value = database;
         await createDatabase.ExecuteNonQueryAsync(cancellationToken);
+        // Смена базы на том же подключении сохраняет блокировку до окончания init.
         await connection.ChangeDatabaseAsync(database, cancellationToken);
 
         await using var checkSchema = new SqlCommand("""
@@ -53,6 +54,7 @@ internal static class DatabaseInitializer
         if ((int)(await checkSchema.ExecuteScalarAsync(cancellationToken))! == 5)
             return false;
 
+        // CLI и ручной запуск используют один скрипт схемы. Сборка содержит его как ресурс.
         using var script = typeof(DatabaseInitializer).Assembly.GetManifestResourceStream("NorbitStore.Schema.sql")
             ?? throw new InvalidOperationException("Скрипт схемы отсутствует в сборке.");
         using var reader = new StreamReader(script);

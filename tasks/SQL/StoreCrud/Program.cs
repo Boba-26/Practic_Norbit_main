@@ -32,6 +32,7 @@ try
         throw new ArgumentException("Укажите режим ado или ef. Список команд доступен через --help.");
 
     var command = args[1];
+    // Аргументы проверяются до чтения конфигурации и создания хранилища.
     var (id, product) = command switch
     {
         "list" when args.Length == 2 => (0, (Product?)null),
@@ -102,6 +103,7 @@ catch (Exception error) when (error is FileNotFoundException or FormatException 
     return 2;
 }
 
+// Читаем настройки рядом со сборкой. ConnectionStrings__NorbitStore из окружения имеет приоритет.
 static string GetConnectionString()
 {
     var configuration = new ConfigurationBuilder()
@@ -128,6 +130,7 @@ static string GetConnectionString()
     return settings.ConnectionString;
 }
 
+// Проверяем значения в пределах типов SQL Server до передачи в ADO.NET или EF Core.
 static Product ParseProduct(string[] arguments)
 {
     var id = ParseId(arguments[2], "ID товара");
@@ -137,6 +140,7 @@ static Product ParseProduct(string[] arguments)
     if (sku.Length is < 1 or > 32 || name.Length is < 1 or > 100)
         throw new ArgumentException("Артикул должен содержать 1–32 символа, название — 1–100.");
 
+    // Принимаем точку и запятую независимо от культуры операционной системы.
     if (!decimal.TryParse(arguments[6].Replace(',', '.'), NumberStyles.AllowDecimalPoint,
             CultureInfo.InvariantCulture, out var price) ||
         price > 9_999_999_999.99m || decimal.Round(price, 2) != price)
@@ -159,6 +163,7 @@ static int NotFound(int id)
     return 3;
 }
 
+// Оба режима CLI используют общий перевод ошибок SQL Server в сообщения и коды завершения.
 static int ReportSqlError(SqlException error)
 {
     Console.Error.WriteLine(error.Number switch

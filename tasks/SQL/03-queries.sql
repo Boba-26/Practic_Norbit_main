@@ -13,6 +13,7 @@ ORDER BY Price DESC, SKU;
 SELECT
     c.Name AS CategoryName,
     COUNT(DISTINCT p.ProductID) AS ProductCount,
+    -- bigint защищает накопительный итог, COALESCE даёт ноль для категории без продаж.
     COALESCE(SUM(CAST(oi.Quantity AS bigint)), 0) AS UnitsSold,
     COALESCE(SUM(oi.Quantity * oi.UnitPrice), 0.00) AS Revenue
 FROM dbo.Categories AS c
@@ -53,6 +54,7 @@ SELECT p.SKU, p.Name
 FROM dbo.Products AS p
 INNER JOIN dbo.OrderItems AS oi ON oi.ProductID = p.ProductID
 INNER JOIN dbo.Orders AS o ON o.OrderID = oi.OrderID
+-- Сравнение идёт по идентификаторам покупателей из демонстрационных данных.
 WHERE o.CustomerID = 1
 INTERSECT
 SELECT p.SKU, p.Name
@@ -67,6 +69,7 @@ ORDER BY SKU;
 BEGIN TRY
     BEGIN TRANSACTION;
 
+    -- OUTPUT получает предыдущую цену из deleted и новую цену из inserted.
     UPDATE dbo.Products
     SET Price = 650.00
     OUTPUT inserted.SKU, deleted.Price AS OldPrice, inserted.Price AS NewPrice

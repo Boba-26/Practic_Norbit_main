@@ -7,6 +7,7 @@ internal static class TestDataFactory
 {
     public const int ElectronicsCategoryId = 1;
 
+    /// <summary>Создаёт справочник с пустой категорией для проверки внешнего соединения.</summary>
     public static Category[] CreateCategories() =>
     [
         new(ElectronicsCategoryId, "Электроника"),
@@ -16,6 +17,7 @@ internal static class TestDataFactory
         new(5, "Сад и дача")
     ];
 
+    /// <summary>Создаёт справочник для соединения товаров с поставщиками.</summary>
     public static Supplier[] CreateSuppliers() =>
     [
         new(1, "Техносфера", 4.8m),
@@ -26,6 +28,7 @@ internal static class TestDataFactory
         new(6, "Садовый сезон", 4.4m)
     ];
 
+    /// <summary>Включает совпадающие цены, нулевые остатки, неактивный товар и товар без поставщика.</summary>
     public static List<Product> CreateProducts()
     {
         var createdAt = new DateTime(2026, 1, 15);
@@ -56,6 +59,7 @@ internal static class TestDataFactory
         ];
     }
 
+    /// <summary>Включает разные цены продажи и повтор товара в одном заказе для проверки выручки и подсчёта заказов.</summary>
     public static Order[] CreateOrders() =>
     [
         new(101, 1001, new DateTime(2026, 2, 1),

@@ -4,16 +4,24 @@ namespace BookingSystem;
 public interface IEventRepository
 {
     /// <summary>Проверяет, зарегистрировано ли мероприятие.</summary>
+    /// <param name="eventId">Идентификатор мероприятия из заявки.</param>
+    /// <returns><see langword="true"/>, если мероприятие зарегистрировано.</returns>
     bool Exists(int eventId);
 
     /// <summary>Возвращает количество свободных мест для существующего мероприятия.</summary>
+    /// <param name="eventId">Идентификатор существующего мероприятия.</param>
+    /// <returns>Число свободных мест на момент чтения.</returns>
     int GetAvailableSeats(int eventId);
 
     /// <summary>Резервирует заданное количество мест.</summary>
     /// <remarks>При параллельном бронировании проверка остатка и его уменьшение должны быть атомарными.</remarks>
+    /// <param name="eventId">Идентификатор мероприятия для резерва.</param>
+    /// <param name="seatsCount">Положительное число резервируемых мест.</param>
     void ReserveSeats(int eventId, int seatsCount);
 
     /// <summary>Возвращает места после отмены резерва.</summary>
+    /// <param name="eventId">Идентификатор мероприятия из исходного резерва.</param>
+    /// <param name="seatsCount">Число мест, возвращаемых из резерва.</param>
     void ReleaseSeats(int eventId, int seatsCount);
 }
 
@@ -21,6 +29,7 @@ public interface IEventRepository
 public interface IBookingRepository
 {
     /// <summary>Сохраняет бронирование со статусом, полученным после попытки оплаты.</summary>
+    /// <param name="booking">Результат попытки бронирования с итоговым статусом.</param>
     void Save(Booking booking);
 }
 
@@ -47,5 +56,6 @@ public interface IClock
 public interface IBookingIdGenerator
 {
     /// <summary>Создаёт идентификатор нового бронирования.</summary>
+    /// <returns>Новый идентификатор для записи о бронировании.</returns>
     Guid Create();
 }

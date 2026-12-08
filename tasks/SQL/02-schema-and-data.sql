@@ -1,7 +1,9 @@
 -- Перед запуском выберите NorbitStore или пустую базу для импорта.
+-- XACT_ABORT прекращает выполнение транзакции при ошибке SQL.
 SET XACT_ABORT ON;
 SET NOCOUNT ON;
 
+-- Импорт предназначен для пустой пользовательской базы.
 IF DB_ID() <= 4 OR EXISTS (SELECT 1 FROM sys.tables WHERE is_ms_shipped = 0)
     THROW 50001, N'Выберите пустую пользовательскую базу данных.', 1;
 
@@ -26,6 +28,7 @@ BEGIN TRY
         CONSTRAINT CK_Products_Price CHECK (Price >= 0)
     );
 
+    -- Артикул уникален отдельно от первичного ключа товара.
     CREATE UNIQUE NONCLUSTERED INDEX UX_Products_SKU ON dbo.Products (SKU);
 
     CREATE TABLE dbo.Customers (
@@ -57,6 +60,7 @@ BEGIN TRY
         CONSTRAINT CK_OrderItems_UnitPrice CHECK (UnitPrice >= 0)
     );
 
+    -- Сначала загружаются справочники, затем строки с внешними ключами.
     INSERT INTO dbo.Categories (CategoryID, Name)
     VALUES (1, N'Аксессуары'), (2, N'Хранение данных'), (3, N'Мониторы');
 

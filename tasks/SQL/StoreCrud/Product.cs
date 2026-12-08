@@ -1,6 +1,12 @@
 namespace StoreCrud;
 
 /// <summary>Товар из таблицы <c>dbo.Products</c> с идентификатором, заданным пользователем.</summary>
+/// <param name="Id">Первичный ключ, переданный в CLI.</param>
+/// <param name="CategoryId">Ключ существующей категории.</param>
+/// <param name="Sku">Уникальный артикул длиной до 32 символов.</param>
+/// <param name="Name">Название товара длиной до 100 символов.</param>
+/// <param name="Price">Неотрицательная цена в пределах decimal(12, 2).</param>
+/// <param name="IsActive">Признак активности товара в каталоге.</param>
 internal sealed record Product(int Id, int CategoryId, string Sku, string Name, decimal Price, bool IsActive);
 
 /// <summary>Общий контракт операций с каталогом для ADO.NET и EF Core.</summary>

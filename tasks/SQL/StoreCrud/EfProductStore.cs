@@ -5,13 +5,16 @@ namespace StoreCrud;
 /// <summary>Сопоставляет модель каталога с существующей схемой SQL Server.</summary>
 internal sealed class StoreDbContext(DbContextOptions<StoreDbContext> options) : DbContext(options)
 {
+    /// <summary>Набор товаров, сопоставленный с таблицей dbo.Products.</summary>
     public DbSet<Product> Products => Set<Product>();
 
+    /// <inheritdoc/>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         var product = modelBuilder.Entity<Product>();
         product.ToTable("Products", "dbo");
         product.HasKey(p => p.Id);
+        // Первичный ключ задаётся в команде create и хранится в столбце без IDENTITY.
         product.Property(p => p.Id).HasColumnName("ProductID").ValueGeneratedNever();
         product.Property(p => p.CategoryId).HasColumnName("CategoryID");
         product.Property(p => p.Sku).HasColumnName("SKU").HasMaxLength(32);
@@ -57,5 +60,6 @@ internal sealed class EfProductStore(string connectionString) : IProductStore
     public async Task<bool> DeleteAsync(int id, CancellationToken cancellationToken) =>
         await db.Products.Where(p => p.Id == id).ExecuteDeleteAsync(cancellationToken) == 1;
 
+    /// <inheritdoc/>
     public ValueTask DisposeAsync() => db.DisposeAsync();
 }

@@ -6,12 +6,16 @@ using StoreAnalytics.Services;
 
 namespace StoreAnalytics;
 
+/// <summary>Запускает отчёт и демонстрирует операции LINQ на воспроизводимых данных.</summary>
 internal static class Program
 {
     private const int DefaultPageSize = 10;
     private const decimal PriceBandWidth = 500m;
     private const decimal ExpensiveProductThreshold = 100_000m;
 
+    /// <summary>Читает аргументы каталога, строит отчёт и выводит примеры LINQ.</summary>
+    /// <param name="args">Необязательные аргументы: строка поиска, номер страницы и размер страницы.</param>
+    /// <returns>Код 0 после отчёта, 1 при ошибке в аргументах.</returns>
     private static int Main(string[] args)
     {
         Console.OutputEncoding = Encoding.UTF8;
@@ -46,6 +50,9 @@ internal static class Program
         return 0;
     }
 
+    /// <summary>Выводит сводку, страницу каталога, остатки и рейтинг.</summary>
+    /// <param name="report">Готовый отчёт с рассчитанными показателями.</param>
+    /// <param name="pageNumber">Номер страницы для заголовка.</param>
     private static void PrintReport(StoreAnalyticsReport report, int pageNumber)
     {
         Console.WriteLine("Аналитика интернет-магазина");
@@ -92,10 +99,12 @@ internal static class Program
         }
     }
 
+    /// <summary>Демонстрирует группировку по категории и нижней границе цены.</summary>
     private static void PrintPriceBands(IEnumerable<Category> categories, IEnumerable<Product> products)
     {
         Dictionary<int, string> categoryNames = categories.ToDictionary(category => category.Id, category => category.Name);
         var priceBands = products
+            // Цена точно на границе входит в диапазон, который начинается с этой цены.
             .GroupBy(product => new
             {
                 product.CategoryId,
@@ -120,6 +129,7 @@ internal static class Program
         }
     }
 
+    /// <summary>Сравнивает поиск необязательного товара с выбором категории, которая должна быть единственной.</summary>
     private static void DemonstrateElementOperators(IEnumerable<Category> categories, IEnumerable<Product> products)
     {
         Product? firstExpensiveProduct = products.FirstOrDefault(product => product.Price > ExpensiveProductThreshold);
@@ -132,6 +142,7 @@ internal static class Program
         Console.WriteLine($"Single, категория с ID {electronics.Id}: {electronics.Name}");
     }
 
+    /// <summary>Показывает отложенный запрос, снимок списка и переход от IQueryable к IEnumerable.</summary>
     private static void DemonstrateQueryExecution(List<Product> products)
     {
         // Копия позволяет изменить источник демонстрационного запроса, сохранив данные отчёта.

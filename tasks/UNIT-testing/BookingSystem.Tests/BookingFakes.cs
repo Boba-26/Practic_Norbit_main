@@ -9,20 +9,24 @@ internal sealed class FakeEventRepository : IEventRepository
     public int GetAvailableSeatsCalls { get; private set; }
     public int ReserveSeatsCalls { get; private set; }
     public int ReleaseSeatsCalls { get; private set; }
+    /// <summary>Хронология операций для проверки порядка вызовов и аргументов.</summary>
     public List<(string Method, int EventId, int SeatsCount)> SeatChanges { get; } = new();
 
+    /// <inheritdoc/>
     public bool Exists(int eventId)
     {
         ExistsCalls++;
         return EventExists;
     }
 
+    /// <inheritdoc/>
     public int GetAvailableSeats(int eventId)
     {
         GetAvailableSeatsCalls++;
         return AvailableSeats;
     }
 
+    /// <inheritdoc/>
     public void ReserveSeats(int eventId, int seatsCount)
     {
         ReserveSeatsCalls++;
@@ -30,6 +34,7 @@ internal sealed class FakeEventRepository : IEventRepository
         AvailableSeats -= seatsCount;
     }
 
+    /// <inheritdoc/>
     public void ReleaseSeats(int eventId, int seatsCount)
     {
         ReleaseSeatsCalls++;
@@ -43,6 +48,7 @@ internal sealed class FakeBookingRepository : IBookingRepository
 {
     public List<Booking> SavedBookings { get; } = new();
 
+    /// <inheritdoc/>
     public void Save(Booking booking) => SavedBookings.Add(booking);
 }
 
@@ -50,11 +56,13 @@ internal sealed class FakeBookingRepository : IBookingRepository
 internal sealed class FakePaymentService : IPaymentService
 {
     public bool Result { get; set; } = true;
+    /// <summary>Исключение для имитации сбоя платежа. Имеет приоритет над ответом Result.</summary>
     public Exception? ChargeException { get; set; }
     public int ChargeCalls { get; private set; }
     public decimal? ChargedAmount { get; private set; }
     public string? ChargedEmail { get; private set; }
 
+    /// <inheritdoc/>
     public bool Charge(string customerEmail, decimal amount)
     {
         ChargeCalls++;
@@ -75,6 +83,7 @@ internal sealed class FakeClock(DateTimeOffset utcNow) : IClock
 {
     public int ReadCount { get; private set; }
 
+    /// <inheritdoc/>
     public DateTimeOffset UtcNow
     {
         get
@@ -90,6 +99,7 @@ internal sealed class FakeBookingIdGenerator(Guid id) : IBookingIdGenerator
 {
     public int CreateCalls { get; private set; }
 
+    /// <inheritdoc/>
     public Guid Create()
     {
         CreateCalls++;

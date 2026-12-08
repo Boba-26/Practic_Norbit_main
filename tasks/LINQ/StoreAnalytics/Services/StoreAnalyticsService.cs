@@ -82,6 +82,7 @@ public static class StoreAnalyticsService
             TopSellingProducts: BuildSalesReports(products, orders));
     }
 
+    /// <summary>Проверяет цены, остатки и позиции заказов до расчёта показателей.</summary>
     private static void ValidateData(IEnumerable<Product> products, IEnumerable<Order> orders)
     {
         // При первой отрицательной цене All возвращает false, и построение отчёта прекращается.
@@ -111,6 +112,7 @@ public static class StoreAnalyticsService
         }
     }
 
+    /// <summary>Применяет фильтры, дополняет товары справочными данными и материализует страницу.</summary>
     private static List<ProductCatalogItem> BuildCatalogPage(
         IEnumerable<Category> categories,
         IEnumerable<Supplier> suppliers,
@@ -146,6 +148,7 @@ public static class StoreAnalyticsService
                 product => product.Name.Contains(searchTerm, StringComparison.OrdinalIgnoreCase));
         }
 
+        // Левые соединения сохраняют товар при отсутствии соответствующей строки в справочнике.
         var catalogQuery =
             from product in filteredProducts
             join category in categories on product.CategoryId equals category.Id into categoryMatches
@@ -187,10 +190,12 @@ public static class StoreAnalyticsService
         _ => "В наличии"
     };
 
+    /// <summary>Группирует остатки по справочнику категорий, включая категории без товаров.</summary>
     private static List<CategoryStockReport> BuildCategoryReports(
         IEnumerable<Category> categories,
         IEnumerable<Product> products)
     {
+        // Nullable-проекции сохраняют отсутствие цены для пустой группы.
         return categories
             .GroupJoin(
                 products,
@@ -210,6 +215,7 @@ public static class StoreAnalyticsService
             .ToList();
     }
 
+    /// <summary>Агрегирует позиции заказов по товару и ранжирует товары по выручке.</summary>
     private static List<ProductSalesReport> BuildSalesReports(
         IEnumerable<Product> products,
         IEnumerable<Order> orders)
@@ -223,6 +229,7 @@ public static class StoreAnalyticsService
                 OrderId = order.Id,
                 item.ProductId,
                 item.Quantity,
+                // В выручку входит фактическая цена строки заказа.
                 LineTotal = item.Quantity * item.UnitPrice
             });
 

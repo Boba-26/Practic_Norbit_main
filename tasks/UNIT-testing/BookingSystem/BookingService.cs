@@ -53,11 +53,14 @@ public sealed class BookingService
             throw new InvalidOperationException("Мероприятие не найдено.");
         }
 
+        // Предварительная проверка отклоняет заявку до подготовки бронирования.
+        // При параллельной работе достаточный остаток должен проверять и сам ReserveSeats.
         if (_eventRepository.GetAvailableSeats(request.EventId) < request.SeatsCount)
         {
             throw new InvalidOperationException("Недостаточно свободных мест.");
         }
 
+        // Рассчитываем сумму и получаем метаданные до изменения остатка.
         decimal totalAmount = request.SeatsCount * request.PricePerSeat;
         Guid id = _idGenerator.Create();
         DateTimeOffset createdAt = _clock.UtcNow;
@@ -75,6 +78,7 @@ public sealed class BookingService
             throw;
         }
 
+        // Фиксируем отказ оплаты после возврата мест в свободный остаток.
         if (!paid)
         {
             _eventRepository.ReleaseSeats(request.EventId, request.SeatsCount);
@@ -93,11 +97,13 @@ public sealed class BookingService
         return booking;
     }
 
+    /// <summary>Проверяет заявку до обращения к репозиториям, оплате и генераторам.</summary>
     private static void ValidateRequest(BookingRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(request.EventId, nameof(request.EventId));
 
+        // Парсер допускает адрес с отображаемым именем. Сравнение оставляет только сам адрес.
         if (!MailAddress.TryCreate(request.CustomerEmail, out var address) ||
             !string.Equals(address.Address, request.CustomerEmail, StringComparison.Ordinal))
         {

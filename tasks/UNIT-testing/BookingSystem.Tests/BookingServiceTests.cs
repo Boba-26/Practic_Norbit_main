@@ -17,6 +17,7 @@ public sealed class BookingServiceTests
     private BookingService _service = null!;
     private BookingRequest _request = null!;
 
+    /// <summary>Создаёт изолированное окружение с фиксированными временем и идентификатором перед каждым тестом.</summary>
     [TestInitialize]
     public void SetUp()
     {
@@ -33,6 +34,7 @@ public sealed class BookingServiceTests
     public void CreateBooking_PaymentSucceeds_ConfirmsAndSavesBooking()
     {
         // Arrange
+        // Резервируем весь остаток и проверяем граничный случай равенства.
         _events.AvailableSeats = 3;
 
         // Act
@@ -81,6 +83,7 @@ public sealed class BookingServiceTests
             () => _service.CreateBooking(_request));
 
         // Assert
+        // Проверяем передачу того же экземпляра исключения вызывающему коду.
         Assert.AreSame(paymentError, error);
         Assert.AreEqual(1, _payments.ChargeCalls);
         Assert.AreEqual(0, _bookings.SavedBookings.Count);
@@ -220,6 +223,7 @@ public sealed class BookingServiceTests
         Assert.AreEqual((decimal)expectedTotal, booking.TotalAmount);
     }
 
+    /// <summary>Проверяет остаток, порядок вызовов и возврат именно тех мест, которые занял резерв.</summary>
     private void AssertSeatsReleased()
     {
         Assert.AreEqual(1, _events.ReserveSeatsCalls);
@@ -230,6 +234,7 @@ public sealed class BookingServiceTests
             _events.SeatChanges);
     }
 
+    /// <summary>Проверяет, что ошибочная заявка отклонена до обращения к зависимостям.</summary>
     private void AssertNoDependenciesCalled()
     {
         Assert.AreEqual(0, _events.ExistsCalls);
@@ -237,6 +242,7 @@ public sealed class BookingServiceTests
         AssertNoBookingActions();
     }
 
+    /// <summary>Проверяет отсутствие резервирования, списания и создания записи при раннем выходе.</summary>
     private void AssertNoBookingActions()
     {
         Assert.AreEqual(0, _events.ReserveSeatsCalls);

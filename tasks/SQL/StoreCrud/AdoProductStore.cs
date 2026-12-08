@@ -6,6 +6,7 @@ namespace StoreCrud;
 /// <summary>Выполняет операции каталога через параметризованные команды ADO.NET.</summary>
 internal sealed class AdoProductStore(string connectionString) : IProductStore
 {
+    // Порядок столбцов согласован с порядковыми индексами в MapProduct.
     private const string SelectProducts =
         "SELECT ProductID, CategoryID, SKU, Name, Price, IsActive FROM dbo.Products";
 
@@ -48,6 +49,7 @@ internal sealed class AdoProductStore(string connectionString) : IProductStore
     }
 
     /// <inheritdoc/>
+    /// <remarks>Считывает @@ROWCOUNT той же командой сразу после UPDATE.</remarks>
     public async Task<bool> UpdateAsync(Product product, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connectionString);
@@ -75,10 +77,12 @@ internal sealed class AdoProductStore(string connectionString) : IProductStore
         return (int)(await command.ExecuteScalarAsync(cancellationToken))! == 1;
     }
 
+    /// <summary>Читает текущую строку в порядке столбцов из SelectProducts.</summary>
     private static Product MapProduct(SqlDataReader reader) => new(
         reader.GetInt32(0), reader.GetInt32(1), reader.GetString(2),
         reader.GetString(3), reader.GetDecimal(4), reader.GetBoolean(5));
 
+    /// <summary>Привязывает параметры записи с SQL-типами, длинами и точностью из схемы Products.</summary>
     private static void AddProductParameters(SqlCommand command, Product product)
     {
         command.Parameters.Add("@id", SqlDbType.Int).Value = product.Id;
@@ -92,5 +96,7 @@ internal sealed class AdoProductStore(string connectionString) : IProductStore
         command.Parameters.Add("@isActive", SqlDbType.Bit).Value = product.IsActive;
     }
 
+    /// <inheritdoc/>
+    /// <remarks>Каждая операция сама закрывает соединение и команду.</remarks>
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
