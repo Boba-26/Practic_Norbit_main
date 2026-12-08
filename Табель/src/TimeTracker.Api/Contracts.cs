@@ -1,0 +1,63 @@
+using System.ComponentModel.DataAnnotations;
+using System.Linq.Expressions;
+using TimeTracker.Api.Data;
+
+namespace TimeTracker.Api;
+
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
+public sealed class SingleLineAttribute() : ValidationAttribute("Введите текст в одну строку.")
+{
+    public override bool IsValid(object? value) =>
+        value is not string text || text.IndexOfAny(['\r', '\n', '\u0085', '\u2028', '\u2029']) < 0;
+}
+
+public sealed record ProjectInput(
+    [Required, StringLength(160), SingleLine] string Name,
+    [Required, RegularExpression("[A-Za-z0-9][A-Za-z0-9_-]{0,31}")] string Code,
+    [Required] bool? IsActive);
+
+public sealed record TaskInput(
+    [Required, StringLength(160), SingleLine] string Name,
+    [Range(1, int.MaxValue)] int ProjectId,
+    [Required] bool? IsActive);
+
+public sealed record EntryInput(
+    [Required] DateOnly? Date,
+    [Range(typeof(decimal), "0.0000000000000000000000000001", "24", ParseLimitsInInvariantCulture = true,
+        ErrorMessage = "Количество часов должно быть больше нуля и не превышать 24.")] decimal Hours,
+    [Required, StringLength(500), SingleLine] string Description,
+    [Range(1, int.MaxValue)] int TaskId);
+
+public sealed record RegisterInput(
+    [Required, RegularExpression("[A-Za-z0-9][A-Za-z0-9_.-]{2,31}")] string Login,
+    [Required, StringLength(100), SingleLine] string Name,
+    [Required, StringLength(128, MinimumLength = 10)] string Password);
+
+public sealed record SignInInput(
+    [Required, StringLength(32)] string Login,
+    [Required, StringLength(128)] string Password);
+
+public sealed record EmployeeView(int Id, string Login, string Name);
+public sealed record ProjectView(int Id, string Name, string Code, bool IsActive)
+{
+    public static readonly Expression<Func<Project, ProjectView>> Select =
+        project => new(project.Id, project.Name, project.Code, project.IsActive);
+}
+
+public sealed record TaskView(int Id, string Name, int ProjectId, string ProjectName, bool IsActive)
+{
+    public static readonly Expression<Func<WorkTask, TaskView>> Select =
+        task => new(task.Id, task.Name, task.ProjectId, task.Project.Name, task.IsActive);
+}
+
+public sealed record EntryView(int Id, DateOnly Date, decimal Hours, string Description,
+    int TaskId, string TaskName, bool TaskIsActive, int ProjectId, string ProjectName)
+{
+    public static readonly Expression<Func<TimeEntry, EntryView>> Select = entry => new(
+        entry.Id, entry.Date, entry.Hours, entry.Description,
+        entry.TaskId, entry.Task.Name, entry.Task.IsActive, entry.Task.ProjectId, entry.Task.Project.Name);
+}
+
+public sealed record DaySummary(DateOnly Date, decimal Hours, decimal TargetHours, string Status);
+public sealed record EntryPage(IReadOnlyList<EntryView> Items, int Page, int PageSize,
+    int TotalCount, decimal TotalHours, DaySummary? Day);
