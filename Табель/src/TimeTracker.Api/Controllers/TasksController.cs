@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using TimeTracker.Api.Data;
@@ -10,13 +11,14 @@ namespace TimeTracker.Api.Controllers;
 /// <summary>Управление справочником задач.</summary>
 [ApiController, Authorize, Route("api/v1/tasks")]
 [Produces("application/json")]
+[ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
 public sealed class TasksController(TrackerDb db) : ControllerBase
 {
     /// <summary>Получить список задач.</summary>
     [HttpGet]
     public async Task<TaskView[]> List(CancellationToken ct) =>
         await db.Tasks.AsNoTracking().OrderBy(entity => entity.Name).ThenBy(entity => entity.Id)
-            .Select(TaskView.Select).ToArrayAsync(ct);
+            .Select(TaskView.ForViewer(ReviewViewerId())).ToArrayAsync(ct);
 
     /// <summary>Получить карточку задачи.</summary>
     /// <response code="404">Запись не найдена.</response>
@@ -100,6 +102,10 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
             entity.WorkflowState = TaskStates.Open;
             entity.ReviewNote = null;
         }
+        if (entity.AssignedEmployeeId != input.AssignedEmployeeId)
+        {
+            await ArchivePreviousEntries(entity, ct);
+        }
         entity.AssignedEmployeeId = input.AssignedEmployeeId;
         entity.Name = input.Name.Trim();
         entity.ProjectId = input.ProjectId;
@@ -135,6 +141,7 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
         }
         if (task.AssignedEmployeeId != input.AssignedEmployeeId)
         {
+            await ArchivePreviousEntries(task, ct);
             task.AssignedEmployeeId = input.AssignedEmployeeId;
             task.WorkflowState = TaskStates.Open;
             task.ReviewNote = null;
@@ -195,7 +202,6 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
         }
 
         task.WorkflowState = TaskStates.Submitted;
-        task.ReviewNote = null;
         await db.SaveChangesAsync(ct);
         var result = (await FindView(id, ct))!;
         await transaction.CommitAsync(ct);
@@ -205,11 +211,13 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
     /// <summary>Принять задачу и убрать её из списка активных.</summary>
     [HttpPut("{id:int}/acceptance"), Authorize(Roles = EmployeeRoles.Administrators)]
     [ProducesResponseType(typeof(TaskView), 200)]
+    [ProducesResponseType(400)]
     [ProducesResponseType(403)]
     [ProducesResponseType(404)]
     [ProducesResponseType(409)]
-    public Task<ActionResult<TaskView>> Accept(int id, CancellationToken ct) =>
-        Review(id, accepted: true, note: null, ct);
+    public Task<ActionResult<TaskView>> Accept(int id,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] TaskReviewInput? input, CancellationToken ct) =>
+        Review(id, accepted: true, note: input?.ReviewNote, ct);
 
     /// <summary>Вернуть задачу исполнителю на доработку с необязательным комментарием.</summary>
     [HttpPut("{id:int}/rejection"), Authorize(Roles = EmployeeRoles.Administrators)]
@@ -218,7 +226,7 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
     [ProducesResponseType(403)]
     [ProducesResponseType(404)]
     [ProducesResponseType(409)]
-    public Task<ActionResult<TaskView>> Reject(int id, TaskRejectionInput input, CancellationToken ct) =>
+    public Task<ActionResult<TaskView>> Reject(int id, TaskReviewInput input, CancellationToken ct) =>
         Review(id, accepted: false, note: input.ReviewNote, ct);
 
     private async Task<ActionResult<TaskView>> Review(int id, bool accepted, string? note, CancellationToken ct)
@@ -236,7 +244,9 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
 
         task.WorkflowState = accepted ? TaskStates.Accepted : TaskStates.Open;
         task.IsActive = !accepted;
-        task.ReviewNote = accepted ? null : string.IsNullOrWhiteSpace(note) ? "Задача возвращена на доработку." : note.Trim();
+        task.ReviewNote = string.IsNullOrWhiteSpace(note)
+            ? accepted ? null : "Задача возвращена на доработку."
+            : note.Trim();
         await db.SaveChangesAsync(ct);
         var result = (await FindView(id, ct))!;
         await transaction.CommitAsync(ct);
@@ -278,7 +288,26 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
     }
 
     private Task<TaskView?> FindView(int id, CancellationToken ct) =>
-        db.Tasks.AsNoTracking().Where(entity => entity.Id == id).Select(TaskView.Select).SingleOrDefaultAsync(ct);
+        db.Tasks.AsNoTracking().Where(entity => entity.Id == id).Select(TaskView.ForViewer(ReviewViewerId()))
+            .SingleOrDefaultAsync(ct);
+
+    private int? ReviewViewerId() =>
+        User.IsInRole(EmployeeRoles.Owner) || User.IsInRole(EmployeeRoles.Administrator)
+            ? null : EmployeeSession.GetEmployeeId(User);
+
+    private async Task ArchivePreviousEntries(WorkTask task, CancellationToken ct)
+    {
+        if (task.AssignedEmployeeId is not { } previousId) return;
+        var entries = await db.TimeEntries.Where(entry => entry.TaskId == task.Id && entry.EmployeeId == previousId)
+            .ToListAsync(ct);
+        if (entries.Count == 0) return;
+
+        var archive = new WorkTask
+        {
+            Name = task.Name, ProjectId = task.ProjectId, IsActive = false, AssignedEmployeeId = previousId,
+        };
+        foreach (var entry in entries) entry.Task = archive;
+    }
 
     private Task<bool> AssigneeIsAvailable(int? id, CancellationToken ct) =>
         id is null ? Task.FromResult(true) : db.Employees.AnyAsync(item => item.Id == id && item.IsEnabled, ct);

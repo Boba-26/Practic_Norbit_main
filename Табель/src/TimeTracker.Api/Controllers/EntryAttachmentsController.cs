@@ -18,7 +18,8 @@ public sealed class EntryAttachmentsController(TrackerDb db) : ControllerBase
     public async Task<ActionResult<EntryAttachmentView[]>> List(int entryId, CancellationToken ct)
     {
         var employeeId = EmployeeSession.GetEmployeeId(User);
-        if (!await db.TimeEntries.AnyAsync(entry => entry.Id == entryId && entry.EmployeeId == employeeId, ct))
+        if (!await db.TimeEntries.AnyAsync(entry => entry.Id == entryId && entry.EmployeeId == employeeId
+            && entry.Task.AssignedEmployeeId == employeeId, ct))
         {
             return NotFound();
         }
@@ -45,5 +46,6 @@ public sealed class EntryAttachmentsController(TrackerDb db) : ControllerBase
     }
 
     private IQueryable<EntryAttachment> OwnFiles(int entryId, int employeeId) => db.EntryAttachments.AsNoTracking()
-        .Where(file => file.TimeEntryId == entryId && file.TimeEntry.EmployeeId == employeeId);
+        .Where(file => file.TimeEntryId == entryId && file.TimeEntry.EmployeeId == employeeId
+            && file.TimeEntry.Task.AssignedEmployeeId == employeeId);
 }

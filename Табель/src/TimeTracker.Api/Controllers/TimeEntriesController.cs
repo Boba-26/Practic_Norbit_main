@@ -194,7 +194,7 @@ public sealed class TimeEntriesController(TimeJournal journal) : ControllerBase
             EntryWriteStatus.TaskLocked => Problem(statusCode: 409,
                 title: "Задачу существующей проводки нельзя изменить после её деактивации."),
             EntryWriteStatus.TaskInactive => Problem(statusCode: 409, title: "Выберите активную задачу."),
-            EntryWriteStatus.TaskAlreadyAssigned => Problem(statusCode: 409, title: "Задача уже назначена другому сотруднику."),
+            EntryWriteStatus.TaskNotAssigned => Problem(statusCode: 409, title: "Списывать время можно только на свои задачи."),
             EntryWriteStatus.DailyLimitExceeded => Problem(statusCode: 409,
                 title: "Сумма проводок за день не может превышать 24 часа.",
                 detail: $"На выбранную дату доступно {result.AvailableHours:G29} ч."),

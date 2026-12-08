@@ -11,14 +11,14 @@ const formatDate = new Intl.DateTimeFormat('ru-RU', { weekday: 'long', day: 'num
 const formatPeriod = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 const number = new Intl.NumberFormat('ru-RU', { maximumSignificantDigits: 16 })
 const period = computed(() => formatPeriod.formatRange(calendarValue(props.activity.start), calendarValue(props.activity.end)))
-const levels = ['0 часов', 'Больше 0, меньше 2 часов', 'От 2 до 5 часов', 'От 5 до 8 часов', '8 часов и более']
+const levels = [
+  { min: 0, label: '0' }, { min: Number.MIN_VALUE, label: '<2' }, { min: 2, label: '2–4' },
+  { min: 4, label: '4–6' }, { min: 6, label: '6–8' }, { min: 8, label: '8–10' },
+  { min: 10, label: '10–12' }, { min: 12, label: '12+' },
+]
 
 function level(hours) {
-  if (hours === 0) return 0
-  if (hours < 2) return 1
-  if (hours < 5) return 2
-  if (hours < 8) return 3
-  return 4
+  return levels.findLastIndex(range => hours >= range.min)
 }
 
 function describe(day) {
@@ -50,10 +50,11 @@ async function moveFocus(event) {
           :tabindex="position === index ? 0 : -1" :aria-pressed="position === index" @click="index = position"></button>
       </div>
     </div>
-    <div class="activity-legend">
-      <span>Меньше</span>
-      <i v-for="(label, amount) in levels" :key="label" :data-level="amount" :title="label"></i>
-      <span>Больше</span>
+    <div class="activity-legend" aria-label="Шкала часов">
+      <span v-for="(range, amount) in levels" :key="range.label">
+        <i :data-level="amount" aria-hidden="true"></i>{{ range.label }}
+      </span>
+      <span>ч</span>
     </div>
     <p class="activity-detail" role="status">{{ describe(selected) }}</p>
   </div>

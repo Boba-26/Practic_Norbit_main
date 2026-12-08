@@ -317,7 +317,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"name\": \"Интеграция личного кабинета\",\n  \"projectId\": {{projectId}},\n  \"isActive\": true\n}",
+          "raw": "{\n  \"name\": \"Интеграция личного кабинета\",\n  \"projectId\": {{projectId}},\n  \"isActive\": true,\n  \"assignedEmployeeId\": {{employeeId}}\n}",
           "options": {
             "raw": {
               "language": "json"
@@ -351,7 +351,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"name\": \"Подготовка документации\",\n  \"projectId\": {{projectId}},\n  \"isActive\": true\n}",
+          "raw": "{\n  \"name\": \"Подготовка документации\",\n  \"projectId\": {{projectId}},\n  \"isActive\": true,\n  \"assignedEmployeeId\": {{employeeId}}\n}",
           "options": {
             "raw": {
               "language": "json"
@@ -635,7 +635,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"name\": \"Интеграция личного кабинета\",\n  \"projectId\": {{projectId}},\n  \"isActive\": false\n}",
+          "raw": "{\n  \"name\": \"Интеграция личного кабинета\",\n  \"projectId\": {{projectId}},\n  \"isActive\": false,\n  \"assignedEmployeeId\": {{employeeId}}\n}",
           "options": {
             "raw": {
               "language": "json"

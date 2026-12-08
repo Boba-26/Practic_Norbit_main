@@ -91,10 +91,10 @@ Check(projects.EnumerateArray().Any(item => Id(item) == project), "Создан�
 await Send(first, "POST", "projects", 400, new { name = "Строка\nПеренос", code = "BAD", isActive = true });
 await Send(first, "POST", "tasks", 404, new { name = "Нет проекта", projectId = int.MaxValue, isActive = true });
 
-var task = Id(await Send(first, "POST", "tasks", 201, Task("Интеграция")));
+var task = Id(await Send(first, "POST", "tasks", 201, new { name = "Интеграция", projectId = project, isActive = true }));
 var otherProject = Id(await Send(first, "POST", "projects", 201, new { name = "Внутренние сервисы", code = "Y" + key, isActive = true }));
-var alternate = Id(await Send(first, "POST", "tasks", 201, new { name = "Документация", projectId = otherProject, isActive = true }));
-var secondTask = Id(await Send(first, "POST", "tasks", 201, new { name = "Подготовка примеров", projectId = otherProject, isActive = true }));
+var alternate = Id(await Send(first, "POST", "tasks", 201, new { name = "Документация", projectId = otherProject, isActive = true, assignedEmployeeId = firstId }));
+var secondTask = Id(await Send(first, "POST", "tasks", 201, new { name = "Подготовка примеров", projectId = otherProject, isActive = true, assignedEmployeeId = secondId }));
 var taskPath = $"tasks/{task}";
 var taskCard = await Send(first, "GET", taskPath, 200);
 Check(taskCard.GetProperty("projectId").GetInt32() == project, "Задача связана с выбранным проектом");
@@ -111,9 +111,9 @@ await Send(first, "POST", "time-entries", 400, Entry(task, 1, "2026-02-30"));
 await Send(first, "POST", "time-entries", 400, Entry(task, 1, "2026-12-08T12:00:00"));
 await Send(first, "POST", "time-entries", 404, Entry(int.MaxValue, 1));
 await Send(first, "POST", "time-entries", 400, new { date = day, hours = 1, taskId = task, description = "строка\nвторая" });
+await Send(first, "POST", "time-entries", 409, Entry(task, 3.25m));
+await Send(first, "PUT", taskPath + "/claim", 200);
 var entry = Id(await Send(first, "POST", "time-entries", 201, Entry(task, 3.25m)));
-var claimedByEntry = await Send(first, "GET", taskPath, 200);
-Check(claimedByEntry.GetProperty("assignedEmployeeId").GetInt32() == firstId, "Первая проводка назначает свободную задачу");
 await Send(second, "PUT", taskPath + "/claim", 409);
 await Send(second, "POST", "time-entries", 409, Entry(task, 1));
 var entryPath = $"time-entries/{entry}";
@@ -235,13 +235,17 @@ var rejection = new { reviewNote = "Добавить результаты про
 await Send(first, "PUT", assignedPath + "/rejection", 409, rejection);
 var submitted = await Send(second, "PUT", assignedPath + "/submission", 200);
 Check(submitted.GetProperty("workflowState").GetString() == "submitted", "Исполнитель передал задачу на приёмку");
+await Send(second, "GET", assignedPath + "/review", 403);
 await Send(second, "PUT", assignedPath + "/rejection", 403, rejection);
 var returned = await Send(first, "PUT", assignedPath + "/rejection", 200, rejection);
 Check(returned.GetProperty("workflowState").GetString() == "open" && returned.GetProperty("isActive").GetBoolean() &&
     returned.GetProperty("assignedEmployeeId").GetInt32() == secondId &&
     returned.GetProperty("reviewNote").GetString() == rejection.reviewNote, "Задача возвращена исполнителю с комментарием");
 await Send(second, "PUT", assignedPath + "/submission", 200);
-var accepted = await Send(first, "PUT", assignedPath + "/acceptance", 200);
+var feedback = new { reviewNote = "Результат принят.\nСпасибо за примеры." };
+var accepted = await Send(first, "PUT", assignedPath + "/acceptance", 200, feedback);
+var employeeReview = await Send(second, "GET", assignedPath, 200);
+Check(employeeReview.GetProperty("reviewNote").GetString() == feedback.reviewNote, "Исполнитель видит отзыв по принятой задаче");
 await Send(first, "PUT", assignedPath + "/assignment", 409, assignment);
 Check(!accepted.GetProperty("isActive").GetBoolean() && accepted.GetProperty("workflowState").GetString() == "accepted",
     "Приёмка закрывает задачу для новых списаний");
@@ -288,6 +292,22 @@ using (var multipart = new MultipartFormDataContent())
     Check(download.Content.Headers.ContentDisposition?.DispositionType == "attachment"
         && await download.Content.ReadAsStringAsync() == "Проверка содержимого", "Загружается исходный файл");
 
+    var reviewPath = $"tasks/{alternate}/review";
+    await Send(owner, "GET", reviewPath, 404);
+    await Send(first, "PUT", $"tasks/{alternate}/submission", 200);
+    await Send(guest, "GET", reviewPath, 401);
+    var materials = await Send(owner, "GET", reviewPath, 200);
+    var material = materials.EnumerateArray().Single(item => Id(item) == Id(fileEntry));
+    Check(material.GetProperty("description").GetString() == "Разработка", "Администратор видит описание проводки");
+    var reviewFile = reviewPath + $"/entries/{Id(fileEntry)}/attachments/{Id(files[0])}";
+    await Send(guest, "GET", reviewFile, 401);
+    using var reviewDownload = await owner.GetAsync("/api/v1/" + reviewFile);
+    Check(reviewDownload.IsSuccessStatusCode && await reviewDownload.Content.ReadAsStringAsync() == "Проверка содержимого",
+        "Администратор скачивает файл только через проверяемую задачу");
+    await Send(owner, "GET", $"tasks/{assigned}/review/entries/{Id(fileEntry)}/attachments/{Id(files[0])}", 404);
+    await Send(owner, "PUT", $"tasks/{alternate}/rejection", 200, new { reviewNote = "Нужны подробности." });
+    await Send(owner, "GET", reviewFile, 404);
+
     using var extra = new MultipartFormDataContent();
     extra.Add(new StringContent(JsonSerializer.Serialize(Entry(alternate, 1, attachmentDay))), "entry");
     extra.Add(new StringContent("Не должно сохраниться"), "files", "second.txt");
@@ -295,6 +315,12 @@ using (var multipart = new MultipartFormDataContent())
     Check(rejected.StatusCode == HttpStatusCode.Conflict, "Вложения не обходят лимит 24 часа");
     var saved = await Send(first, "GET", "time-entries?date=" + attachmentDay, 200);
     Check(saved.GetProperty("totalCount").GetInt32() == 1, "Отклонённая проводка не появилась в журнале");
+    await Send(owner, "PUT", $"tasks/{alternate}/assignment", 200, new { assignedEmployeeId = Id(ownerProfile) });
+    var archivedEntry = await Send(first, "GET", $"time-entries/{Id(fileEntry)}", 200);
+    Check(archivedEntry.GetProperty("taskId").GetInt32() != alternate && !archivedEntry.GetProperty("taskIsActive").GetBoolean(),
+        "При смене исполнителя проводка остаётся в личном журнале автора на архивной задаче");
+    await Send(first, "GET", listPath, 200);
+    await Send(owner, "GET", listPath, 404);
     await Send(first, "DELETE", $"time-entries/{Id(fileEntry)}", 204);
     await Send(first, "GET", downloadPath, 404);
 }
@@ -364,7 +390,7 @@ static void CheckStatus(JsonElement summary, decimal hours, string status)
     Check(summary.GetProperty("status").GetString() == status, $"Статус за {date}: {status}");
 }
 
-object Task(string name, bool isActive = true) => new { name, projectId = project, isActive };
+object Task(string name, bool isActive = true) => new { name, projectId = project, isActive, assignedEmployeeId = firstId };
 static object Entry(int taskId, decimal hours, string date = day) => new { taskId, hours, date, description = "Разработка" };
 static int Id(JsonElement item) => item.GetProperty("id").GetInt32();
 

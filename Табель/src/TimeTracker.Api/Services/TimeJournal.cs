@@ -16,7 +16,7 @@ public sealed class TimeJournal(TrackerDb db)
     internal async Task<EntryPage> ListAsync(int employeeId, DateOnly? day, DateOnly? monthStart,
         int page, int pageSize, CancellationToken ct)
     {
-        var query = OwnEntries(employeeId).AsNoTracking();
+        var query = AssignedEntries(employeeId).AsNoTracking();
         if (day is { } selected)
         {
             query = query.Where(entry => entry.Date == selected);
@@ -60,7 +60,7 @@ public sealed class TimeJournal(TrackerDb db)
         }
 
         var end = start.AddDays(weekLength - 1);
-        var totals = await ReadDailyTotalsAsync(employeeId, start, end, ct);
+        var totals = await ReadDailyTotalsAsync(AssignedEntries(employeeId), start, end, ct);
         return new WeekSummary(start, end, DescribeDays(start, totals));
     }
 
@@ -75,16 +75,17 @@ public sealed class TimeJournal(TrackerDb db)
 
         var start = monday.AddDays(-precedingDays);
         var end = monday.AddDays(6);
-        var totals = await ReadDailyTotalsAsync(employeeId, start, end, ct);
+        var totals = await ReadDailyTotalsAsync(OwnEntries(employeeId), start, end, ct);
         var total = totals.Aggregate(BigInteger.Zero, (sum, day) => sum + day);
         return new EmployeeActivity(start, end, HourTotals.ToDecimal(total),
             totals.Count(day => day > BigInteger.Zero), DescribeDays(start, totals));
     }
 
-    private async Task<BigInteger[]> ReadDailyTotalsAsync(int employeeId, DateOnly start, DateOnly end, CancellationToken ct)
+    private static async Task<BigInteger[]> ReadDailyTotalsAsync(IQueryable<TimeEntry> entries, DateOnly start,
+        DateOnly end, CancellationToken ct)
     {
         var totals = new BigInteger[end.DayNumber - start.DayNumber + 1];
-        var rows = OwnEntries(employeeId).AsNoTracking()
+        var rows = entries.AsNoTracking()
             .Where(entry => entry.Date >= start && entry.Date <= end)
             .Select(entry => new { entry.Date, entry.Hours });
         // Поток читает только дату и длительность за один диапазон индекса (сотрудник, дата).
@@ -100,11 +101,11 @@ public sealed class TimeJournal(TrackerDb db)
         totals.Select((hours, index) => Summarize(start.AddDays(index), hours)).ToArray();
 
     internal Task<EntryView?> FindAsync(int employeeId, int id, CancellationToken ct) =>
-        OwnEntries(employeeId).AsNoTracking().Where(entry => entry.Id == id)
+        AssignedEntries(employeeId).AsNoTracking().Where(entry => entry.Id == id)
             .Select(EntryView.Select).SingleOrDefaultAsync(ct);
 
     internal async Task<bool> DeleteAsync(int employeeId, int id, CancellationToken ct) =>
-        await OwnEntries(employeeId).Where(entry => entry.Id == id).ExecuteDeleteAsync(ct) > 0;
+        await AssignedEntries(employeeId).Where(entry => entry.Id == id).ExecuteDeleteAsync(ct) > 0;
 
     internal async Task<EntryWriteResult> SaveAsync(int employeeId, int? id, EntryInput input, CancellationToken ct,
         IReadOnlyList<EntryAttachment>? attachments = null)
@@ -112,7 +113,7 @@ public sealed class TimeJournal(TrackerDb db)
         // SQLite начинает запись до проверки задачи и суммы. Конкурентный запрос читает уже обновлённые данные.
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var entries = OwnEntries(employeeId);
-        var entry = id is null ? null : await entries.Include(item => item.Task)
+        var entry = id is null ? null : await AssignedEntries(employeeId).Include(item => item.Task)
             .SingleOrDefaultAsync(item => item.Id == id.Value, ct);
         if (id is not null && entry is null)
         {
@@ -134,10 +135,9 @@ public sealed class TimeJournal(TrackerDb db)
         {
             return new EntryWriteResult(EntryWriteStatus.TaskInactive);
         }
-        var choosingTask = entry?.TaskId != task.Id;
-        if (choosingTask && task.AssignedEmployeeId is { } assigneeId && assigneeId != employeeId)
+        if (task.AssignedEmployeeId != employeeId)
         {
-            return new EntryWriteResult(EntryWriteStatus.TaskAlreadyAssigned);
+            return new EntryWriteResult(EntryWriteStatus.TaskNotAssigned);
         }
 
         var date = input.Date!.Value;
@@ -149,10 +149,6 @@ public sealed class TimeJournal(TrackerDb db)
             return new EntryWriteResult(EntryWriteStatus.DailyLimitExceeded, AvailableHours: available);
         }
 
-        if (choosingTask && task.AssignedEmployeeId is null && task.WorkflowState == TaskStates.Open)
-        {
-            task.AssignedEmployeeId = employeeId;
-        }
         if (entry is null)
         {
             entry = new TimeEntry { EmployeeId = employeeId, Description = "" };
@@ -176,6 +172,9 @@ public sealed class TimeJournal(TrackerDb db)
     private IQueryable<TimeEntry> OwnEntries(int employeeId) =>
         db.TimeEntries.Where(entry => entry.EmployeeId == employeeId);
 
+    private IQueryable<TimeEntry> AssignedEntries(int employeeId) =>
+        OwnEntries(employeeId).Where(entry => entry.Task.AssignedEmployeeId == employeeId);
+
     private static DaySummary Summarize(DateOnly date, BigInteger units)
     {
         var status = units.CompareTo(TargetUnits) switch { < 0 => "below", 0 => "met", _ => "above" };
@@ -190,7 +189,7 @@ internal enum EntryWriteStatus
     TaskMissing,
     TaskLocked,
     TaskInactive,
-    TaskAlreadyAssigned,
+    TaskNotAssigned,
     DailyLimitExceeded
 }
 

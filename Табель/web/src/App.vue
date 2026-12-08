@@ -18,7 +18,6 @@ const credentials = ref({ login: '', password: '' })
 const tab = ref('journal')
 const darkTheme = ref(localStorage.getItem('tabel-theme') === 'dark')
 const themeLabel = computed(() => darkTheme.value ? 'Включить светлую тему' : 'Включить тёмную тему')
-const showMyTasksLink = ref(false)
 
 function toggleTheme() {
   darkTheme.value = !darkTheme.value
@@ -37,6 +36,7 @@ const entryFiles = ref([])
 const entryTaskSearch = ref('')
 const savedCredentials = ref(null)
 const attachments = ref(null)
+const reviewEntries = ref(null)
 const taskFilter = ref('active')
 const journal = ref(null)
 const week = ref(null)
@@ -66,6 +66,7 @@ const roleLabels = { owner: 'Главный администратор', adminis
 const isFreeTask = task => task.isActive && task.workflowState === 'open' && task.assignedEmployeeId == null
 const visibleTasks = computed(() => tasks.value.filter(task => {
   if (taskFilter.value === 'mine') return task.isActive && task.assignedEmployeeId === employee.value?.id
+  if (taskFilter.value === 'feedback') return task.assignedEmployeeId === employee.value?.id && Boolean(task.reviewNote)
   if (taskFilter.value === 'free') return isFreeTask(task)
   if (taskFilter.value === 'submitted') return task.isActive && task.workflowState === 'submitted'
   if (taskFilter.value === 'inactive') return !task.isActive
@@ -76,6 +77,7 @@ const taskViews = computed(() => [
   { id: 'active', name: 'Активные' }, { id: 'mine', name: 'Мои задачи' },
   { id: 'free', name: 'Свободные', count: tasks.value.filter(isFreeTask).length },
   ...(isAdministrator.value ? [{ id: 'submitted', name: 'На проверке', count: reviewCount.value }] : []),
+  { id: 'feedback', name: 'Отзывы' },
   { id: 'inactive', name: 'Архив' },
 ])
 const catalogRows = computed(() => tab.value === 'projects' ? projects.value : visibleTasks.value)
@@ -88,7 +90,6 @@ const kinds = {
   project: { path: 'projects', title: 'Проект', newTitle: 'Добавить проект' },
   task: { path: 'tasks', title: 'Задача', newTitle: 'Добавить задачу' },
   assignment: { path: 'tasks', suffix: '/assignment', newTitle: 'Назначить исполнителя' },
-  rejection: { path: 'tasks', suffix: '/rejection', newTitle: 'Вернуть на доработку' },
   employee: { path: 'employees', newTitle: 'Добавить сотрудника' },
   profile: { path: 'sessions/current/profile', newTitle: 'Мой профиль' },
 }
@@ -105,17 +106,18 @@ const modalTitle = computed(() => {
   if (!current) return ''
   if (current.kind === 'activity') return 'Активность · ' + current.item.name
   if (current.kind === 'attachments') return 'Вложения проводки'
+  if (current.kind === 'review') return 'Проверка задачи'
   if (savedCredentials.value) return 'Учётные данные сотрудника'
   if (current.kind === 'credentials') return 'Данные для входа · ' + current.item.name
   if (current.removing) return current.kind === 'employee' ? 'Убрать сотрудника' : 'Подтвердите удаление'
-  if (current.kind === 'assignment' || current.kind === 'rejection') return kinds[current.kind].newTitle
+  if (current.kind === 'assignment') return kinds.assignment.newTitle
   return current.item ? 'Редактирование' : kinds[current.kind].newTitle
 })
 const dateForNewEntry = computed(() => filter.value === 'day' && selectedDay.value ? selectedDay.value : today)
 const decimalHours = /^(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/
 const projectsById = computed(() => new Map(projects.value.map(project => [project.id, project])))
 const activeTasks = computed(() => tasks.value.filter(task =>
-  task.isActive && (task.assignedEmployeeId === employee.value?.id || isFreeTask(task))))
+  task.isActive && task.assignedEmployeeId === employee.value?.id))
 const normalizeTaskSearch = text => text.toLowerCase().replaceAll('ё', 'е')
 const matchingEntryTasks = computed(() => {
   const terms = normalizeTaskSearch(entryTaskSearch.value).trim().split(/\s+/).filter(Boolean)
@@ -125,10 +127,9 @@ const matchingEntryTasks = computed(() => {
     return terms.every(term => searchable.includes(term))
   })
 })
-const myEntryTasks = computed(() => matchingEntryTasks.value.filter(task => task.assignedEmployeeId === employee.value?.id))
 const taskGroups = computed(() => projects.value.map(project => ({
   ...project,
-  tasks: matchingEntryTasks.value.filter(task => task.projectId === project.id && task.assignedEmployeeId !== employee.value?.id),
+  tasks: matchingEntryTasks.value.filter(task => task.projectId === project.id),
 })).filter(project => project.tasks.length))
 const selectedOutsideSearch = computed(() => matchingEntryTasks.value.some(task => task.id === form.value.taskId)
   ? null : activeTasks.value.find(task => task.id === form.value.taskId))
@@ -181,7 +182,6 @@ function clearSession() {
   tab.value = 'journal'
   loading.value = false
   message.value = ''
-  showMyTasksLink.value = false
   error.value = ''
   if (dialog.value?.open) dialog.value.close()
 }
@@ -212,7 +212,6 @@ async function performAction(path, text, body) {
   busy.value = true
   error.value = ''
   message.value = ''
-  showMyTasksLink.value = false
   try {
     await api(path, 'PUT', body)
     await refresh()
@@ -229,7 +228,6 @@ async function performAction(path, text, body) {
 }
 
 function showMyTasks() {
-  showMyTasksLink.value = false
   taskFilter.value = 'mine'
   openTab('tasks')
 }
@@ -377,7 +375,6 @@ async function logout() {
 async function openForm(kind, item = null, removing = false) {
   error.value = ''
   message.value = ''
-  showMyTasksLink.value = false
   formError.value = ''
   modal.value = { kind, item, removing }
   if (kind === 'entry') {
@@ -399,8 +396,6 @@ async function openForm(kind, item = null, removing = false) {
   } else if (kind === 'assignment') {
     form.value = { assignedEmployeeId: employees.value.some(person => person.id === item.assignedEmployeeId)
       ? item.assignedEmployeeId : null }
-  } else if (kind === 'rejection') {
-    form.value = { reviewNote: '' }
   } else if (kind === 'employee') {
     form.value = { login: '', password: '' }
   } else if (kind === 'profile') {
@@ -430,6 +425,39 @@ async function openActivity(person) {
 
 function canShowCredentials(person) {
   return person.role === 'employee' || (isOwner.value && person.role === 'administrator')
+}
+
+async function openReview(task) {
+  formError.value = ''
+  reviewEntries.value = null
+  form.value = { reviewNote: '' }
+  modal.value = { kind: 'review', item: task }
+  const opened = modal.value
+  await nextTick()
+  dialog.value.showModal()
+  try {
+    const result = await api('tasks/' + task.id + '/review')
+    if (modal.value === opened) reviewEntries.value = result
+  } catch (failure) {
+    if (modal.value === opened) handleError(failure, formError)
+  }
+}
+
+async function finishReview(accepted) {
+  if (busy.value || !reviewEntries.value || !dialog.value.querySelector('form').reportValidity()) return
+  const path = 'tasks/' + modal.value.item.id + (accepted ? '/acceptance' : '/rejection')
+  busy.value = true
+  formError.value = ''
+  try {
+    await api(path, 'PUT', { reviewNote: form.value.reviewNote })
+    dialog.value.close()
+    message.value = accepted ? 'Задача принята.' : 'Задача возвращена исполнителю.'
+    await refresh()
+  } catch (failure) {
+    handleError(failure, dialog.value.open ? formError : error)
+  } finally {
+    busy.value = false
+  }
 }
 
 async function openCredentials(person) {
@@ -466,14 +494,13 @@ function closeForm() {
   form.value = {}
   entryFiles.value = []
   savedCredentials.value = null
+  reviewEntries.value = null
   modal.value = null
 }
 
 async function save() {
   if (savedCredentials.value || !kinds[modal.value?.kind]) return
   const { kind, item, removing } = modal.value
-  const takingFreeTask = kind === 'entry' && !removing && activeTasks.value.some(task =>
-    task.id === form.value.taskId && task.id !== item?.taskId && isFreeTask(task))
   let path = kinds[kind].path + (item ? '/' + item.id : '') + (kinds[kind].suffix ?? '')
   formError.value = ''
   let payload = removing ? undefined : form.value
@@ -513,9 +540,7 @@ async function save() {
     }
     dialog.value.close()
     message.value = removing ? (kind === 'employee' ? 'Сотрудник удалён из списка.' : 'Запись удалена.')
-      : takingFreeTask ? 'Время записано. Задача теперь у вас.' :
-        kind === 'rejection' ? 'Задача возвращена исполнителю.' : 'Изменения сохранены.'
-    showMyTasksLink.value = takingFreeTask
+      : 'Изменения сохранены.'
     if (removing && kind === 'entry' && rows.value.length === 1 && page.value > 1) page.value--
     await refresh()
   } catch (failure) {
@@ -584,9 +609,7 @@ async function save() {
         </div>
 
         <p v-if="error" class="notice danger" role="alert">{{ error }}</p>
-        <div v-if="message" class="notice success status-line" role="status"><span>{{ message }}</span>
-          <button v-if="showMyTasksLink" class="link-button" @click="showMyTasks">Мои задачи →</button>
-        </div>
+        <p v-if="message" class="notice success" role="status">{{ message }}</p>
 
         <template v-if="tab === 'journal'">
           <div class="toolbar" aria-label="Фильтры журнала">
@@ -699,7 +722,8 @@ async function save() {
               <tbody>
                   <tr v-for="item in catalogRows" :key="item.id">
                   <td><strong>{{ item.name }}</strong><small v-if="tab === 'tasks'">{{ item.assignedEmployeeName ?? 'Без исполнителя' }}</small>
-                    <small v-if="item.reviewNote && (isAdministrator || item.assignedEmployeeId === employee.id)">{{ item.reviewNote }}</small></td>
+                    <small v-if="item.reviewNote && (isAdministrator || item.assignedEmployeeId === employee.id)"
+                      class="review-note">{{ item.reviewNote }}</small></td>
                   <td><span v-if="item.code || projectsById.get(item.projectId)?.code" class="project-key">{{ item.code ?? projectsById.get(item.projectId).code }}</span>{{ item.projectName }}</td>
                   <td><span class="badge" :class="item.workflowState === 'submitted' || (item.isActive && item.reviewNote) ? 'below' : item.isActive || item.workflowState === 'accepted' ? 'met' : 'inactive'">
                     <i></i>{{ item.workflowState === 'accepted' ? 'Принята' : !item.isActive ? 'Неактивно' :
@@ -712,9 +736,7 @@ async function save() {
                     <button v-if="tab === 'tasks' && item.isActive && item.workflowState === 'open' && item.assignedEmployeeId === employee.id" :disabled="busy"
                       class="row-primary" @click="performAction('tasks/' + item.id + '/submission', 'Задача отправлена на проверку.')">На проверку</button>
                     <button v-if="isAdministrator && item.isActive && item.workflowState === 'submitted'" :disabled="busy"
-                      class="row-primary" @click="performAction('tasks/' + item.id + '/acceptance', 'Задача принята.')">Принять</button>
-                    <button v-if="isAdministrator && item.isActive && item.workflowState === 'submitted'" :disabled="busy"
-                      @click="openForm('rejection', item)">Отклонить</button>
+                      class="row-primary" @click="openReview(item)">Проверить</button>
                     <details v-if="isAdministrator" class="action-menu" @click="closeActionMenu">
                     <summary aria-label="Управление записью">···</summary>
                     <div class="action-options">
@@ -742,7 +764,8 @@ async function save() {
     </main>
   </div>
 
-  <dialog ref="dialog" :data-theme="darkTheme ? 'dark' : 'light'" :class="{ 'activity-dialog': modal?.kind === 'activity' }" aria-labelledby="modal-heading"
+  <dialog ref="dialog" :data-theme="darkTheme ? 'dark' : 'light'"
+    :class="{ 'activity-dialog': modal?.kind === 'activity', 'review-dialog': modal?.kind === 'review' }" aria-labelledby="modal-heading"
     @cancel="busy && $event.preventDefault()" @close="closeForm">
     <form v-if="modal" @submit.prevent="save">
       <div class="dialog-heading">
@@ -803,9 +826,31 @@ async function save() {
           </select>
         </label>
       </template>
-      <template v-else-if="modal.kind === 'rejection'">
-        <p>{{ modal.item.name }}</p>
-        <label>Что нужно доработать? <input v-model="form.reviewNote" maxlength="500" placeholder="Комментарий по желанию" autofocus></label>
+      <template v-else-if="modal.kind === 'review'">
+        <div class="review-task"><strong>{{ modal.item.name }}</strong><span class="hint">{{ modal.item.assignedEmployeeName }}</span></div>
+        <p v-if="!reviewEntries && !formError" role="status">Загружаем проводки…</p>
+        <template v-if="reviewEntries">
+          <p v-if="!reviewEntries.length" class="hint">У исполнителя пока нет проводок по этой задаче.</p>
+          <ul v-else class="review-entries" aria-label="Проводки исполнителя">
+            <li v-for="entry in reviewEntries" :key="entry.id">
+              <div class="review-entry-heading"><time :datetime="entry.date">{{ displayRowDate(entry.date) }}</time>
+                <strong>{{ formatHours(entry.hours) }} ч</strong></div>
+              <p>{{ entry.description }}</p>
+              <ul v-if="entry.attachments.length" class="file-list">
+                <li v-for="file in entry.attachments" :key="file.id">
+                  <a :href="'/api/v1/tasks/' + modal.item.id + '/review/entries/' + entry.id + '/attachments/' + file.id"
+                    download>{{ file.name }}</a>
+                  <span class="hint">{{ formatHours(file.size / 1024) }} КиБ</span>
+                </li>
+              </ul>
+            </li>
+          </ul>
+          <label>Отзыв исполнителю <textarea v-model="form.reviewNote" rows="3" maxlength="500" placeholder="Что получилось или что доработать"></textarea></label>
+          <div class="dialog-actions">
+            <button type="button" :disabled="busy" @click="finishReview(false)">На доработку</button>
+            <button type="button" class="primary" :disabled="busy" @click="finishReview(true)">Принять</button>
+          </div>
+        </template>
       </template>
       <template v-else-if="modal.kind === 'entry'">
         <label v-if="modal.item?.taskIsActive !== false && activeTasks.length">Поиск задачи
@@ -816,18 +861,13 @@ async function save() {
             <option value="" disabled>Выберите задачу</option>
             <option v-if="modal.item?.taskIsActive === false" :value="modal.item.taskId">{{ modal.item.taskName }}</option>
             <option v-else-if="selectedOutsideSearch" :value="selectedOutsideSearch.id">{{ selectedOutsideSearch.name }} · выбрана</option>
-            <option v-else-if="modal.item && !activeTasks.some(task => task.id === modal.item.taskId)"
-              :value="modal.item.taskId">{{ modal.item.taskName }}</option>
-            <optgroup v-if="myEntryTasks.length" label="Назначены мне">
-              <option v-for="item in myEntryTasks" :key="item.id" :value="item.id">{{ item.name }} · {{ item.projectName }}</option>
-            </optgroup>
-            <optgroup v-for="project in taskGroups" :key="project.id" :label="'Свободные · ' + project.name">
+            <optgroup v-for="project in taskGroups" :key="project.id" :label="project.name">
               <option v-for="item in project.tasks" :key="item.id" :value="item.id">{{ item.name }}</option>
             </optgroup>
           </select>
         </label>
         <p v-if="modal.item?.taskIsActive === false" class="hint">Задача неактивна. В этой проводке её нельзя заменить.</p>
-        <p v-else-if="!activeTasks.length" class="hint">Сейчас нет ваших или свободных задач.</p>
+        <p v-else-if="!activeTasks.length" class="hint">Возьмите задачу в разделе «Задачи → Свободные».</p>
         <p v-else-if="!matchingEntryTasks.length" class="hint" role="status">По этому запросу задач нет.</p>
         <div class="form-grid">
           <label>Дата <input v-model="form.date" type="date" :autofocus="modal.item?.taskIsActive === false" required></label>
@@ -867,8 +907,7 @@ async function save() {
         <button :class="modal.removing ? 'destructive' : 'primary'"
           :disabled="busy || (!modal.removing && ((!modal.item && modal.kind === 'entry' && !activeTasks.length) ||
             (modal.kind === 'task' && !projects.length)))">
-          {{ modal.removing ? (modal.kind === 'employee' ? 'Удалить сотрудника' : 'Удалить') :
-            modal.kind === 'rejection' ? 'Вернуть на доработку' : 'Сохранить' }}
+          {{ modal.removing ? (modal.kind === 'employee' ? 'Удалить сотрудника' : 'Удалить') : 'Сохранить' }}
         </button>
       </div>
     </form>

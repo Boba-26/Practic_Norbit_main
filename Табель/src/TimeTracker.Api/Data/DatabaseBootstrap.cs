@@ -22,6 +22,7 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
             {
                 if (!existingOwner.ExpandedDemoSeeded) await SeedExpandedDemoAsync(existingOwner);
                 if (!existingOwner.FreeDemoTasksSeeded) await SeedFreeTasksAsync(existingOwner);
+                if (!existingOwner.DemoJournalChecked) await ReconcileDemoJournalAsync(existingOwner);
                 await transaction.CommitAsync();
             }
             return;
@@ -49,6 +50,7 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
             await SeedDemoAsync(owner);
             await SeedExpandedDemoAsync(owner);
             await SeedFreeTasksAsync(owner);
+            await ReconcileDemoJournalAsync(owner);
         }
         else
         {
@@ -89,8 +91,8 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
             AddEntry(maria, documentation, date, 3.5m, "Подготовка примеров для документации");
             AddEntry(maria, onboarding, date, 4.5m, "Проверка и обновление памятки");
         }
-        AddEntry(owner, documentation, today, 1.25m, "Сверка документации с API");
-        AddEntry(anna, documentation, today, 3, "Описание сценария входа");
+        AddEntry(owner, review, today, 1.25m, "Сверка документации с API");
+        AddEntry(anna, integration, today, 3, "Описание сценария входа");
         await db.SaveChangesAsync();
     }
 
@@ -163,10 +165,17 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
                     (offset + index * 3) % 13 == 6 || (person == owner && occupiedDays.Contains(date))) continue;
 
                 var task = assigned[(offset + index) % assigned.Length];
-                var hours = ((offset + index) % 4) switch { 0 => 2.5m, 1 => 4m, 2 => 5.25m, _ => 6m };
-                AddEntry(person, task, date, hours, "Работа по задаче «" + task.Name + "»");
-                AddEntry(person, assigned[(offset + index + 1) % assigned.Length], date, 4,
-                    "Сверка результатов и подготовка материалов");
+                var hours = ((offset + index) % 7) switch
+                {
+                    0 => 1.5m, 1 => 3.25m, 2 => 5m, 3 => 8m, 4 => 9.25m, 5 => 11m, _ => 14m
+                };
+                var split = hours >= 5m ? 4m : 0m;
+                AddEntry(person, task, date, hours - split, "Работа по задаче «" + task.Name + "»");
+                if (split > 0m)
+                {
+                    AddEntry(person, assigned[(offset + index + 1) % assigned.Length], date, split,
+                        "Сверка результатов и подготовка материалов");
+                }
             }
         }
         await db.SaveChangesAsync();
@@ -195,6 +204,28 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
             }
         }
         owner.FreeDemoTasksSeeded = true;
+        await db.SaveChangesAsync();
+    }
+
+    private async Task ReconcileDemoJournalAsync(Employee owner)
+    {
+        var demoEmployeeIds = db.Employees.Where(employee => employee.IsDemo).Select(employee => employee.Id);
+        var mismatched = await db.TimeEntries.Include(entry => entry.Task)
+            .Where(entry => demoEmployeeIds.Contains(entry.EmployeeId) && entry.Task.AssignedEmployeeId != entry.EmployeeId)
+            .ToListAsync();
+
+        // Личная архивная копия сохраняет исходные название, проект, часы и вложения.
+        foreach (var group in mismatched.GroupBy(entry => new { entry.EmployeeId, entry.TaskId }))
+        {
+            var original = group.First().Task;
+            var archive = new WorkTask
+            {
+                Name = original.Name, ProjectId = original.ProjectId, IsActive = false,
+                AssignedEmployeeId = group.Key.EmployeeId
+            };
+            foreach (var entry in group) entry.Task = archive;
+        }
+        owner.DemoJournalChecked = true;
         await db.SaveChangesAsync();
     }
 
