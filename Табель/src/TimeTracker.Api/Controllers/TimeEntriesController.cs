@@ -33,8 +33,7 @@ public sealed class TimeEntriesController(TimeJournal journal) : ControllerBase
         [FromQuery, Range(1, 100)] int pageSize = 25,
         CancellationToken ct = default)
     {
-        // Модель привязки ASP.NET преобразует пустую строку в null. Наличие
-        // параметра позволяет отличить отсутствие фильтра от ошибочного ввода.
+        // ASP.NET привязывает пустую строку как null. Проверка ключа отличает пустой фильтр от пропущенного.
         var hasDate = Request.Query.ContainsKey(nameof(date));
         var hasMonth = Request.Query.ContainsKey(nameof(month));
         if (hasDate && hasMonth)
@@ -95,11 +94,11 @@ public sealed class TimeEntriesController(TimeJournal journal) : ControllerBase
         return entry is null ? NotFound() : entry;
     }
 
-    /// <summary>Списать время на активную задачу.</summary>
+    /// <summary>Списать время на свою активную задачу.</summary>
     /// <response code="201">Проводка создана. Заголовок Location содержит адрес проводки.</response>
     /// <response code="400">Укажите календарную дату, задачу, однострочное описание и длительность больше нуля, до 24 часов.</response>
     /// <response code="404">Задача не найдена.</response>
-    /// <response code="409">Задача неактивна или превышен лимит 24 часа.</response>
+    /// <response code="409">Задача недоступна сотруднику или превышен суточный лимит.</response>
     [HttpPost]
     [ProducesResponseType(typeof(EntryView), 201)]
     [ProducesResponseType(400)]

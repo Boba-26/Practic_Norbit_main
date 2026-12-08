@@ -28,7 +28,7 @@ public sealed class TimeJournal(TrackerDb db)
             query = query.Where(entry => entry.Date >= start && entry.Date <= end);
         }
 
-        // Строки, количество и сумма относятся к одному снимку. Чтение не захватывает право записи.
+        // Проводки, их количество и сумма читаются из одного снимка базы.
         await db.Database.OpenConnectionAsync(ct);
         try
         {
@@ -88,7 +88,6 @@ public sealed class TimeJournal(TrackerDb db)
         var rows = entries.AsNoTracking()
             .Where(entry => entry.Date >= start && entry.Date <= end)
             .Select(entry => new { entry.Date, entry.Hours });
-        // Поток читает только дату и длительность за один диапазон индекса (сотрудник, дата).
         await foreach (var row in rows.AsAsyncEnumerable().WithCancellation(ct))
         {
             totals[row.Date.DayNumber - start.DayNumber] += HourTotals.ToUnits(row.Hours);
@@ -110,7 +109,7 @@ public sealed class TimeJournal(TrackerDb db)
     internal async Task<EntryWriteResult> SaveAsync(int employeeId, int? id, EntryInput input, CancellationToken ct,
         IReadOnlyList<EntryAttachment>? attachments = null)
     {
-        // SQLite начинает запись до проверки задачи и суммы. Конкурентный запрос читает уже обновлённые данные.
+        // Блокировку записи берём до подсчёта часов, чтобы два одновременных списания не обошли лимит.
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var entries = OwnEntries(employeeId);
         var entry = id is null ? null : await AssignedEntries(employeeId).Include(item => item.Task)

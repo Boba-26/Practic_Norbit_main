@@ -66,6 +66,21 @@ const navigation = computed(() => isAdministrator.value
   ? [...tabs, { id: 'employees', name: 'Сотрудники', icon: '♙' }] : tabs)
 const roleLabels = { owner: 'Главный администратор', administrator: 'Администратор', employee: 'Сотрудник' }
 const isFreeTask = task => task.isActive && task.workflowState === 'open' && task.assignedEmployeeId == null
+
+function catalogStatus(item) {
+  if (item.workflowState === 'accepted') return 'Принята'
+  if (!item.isActive) return 'Неактивно'
+  if (item.workflowState === 'submitted') return 'На проверке'
+  if (item.reviewNote) return 'На доработке'
+  if (tab.value === 'projects') return 'Активен'
+  return isFreeTask(item) ? 'Свободна' : 'В работе'
+}
+
+function catalogBadge(item) {
+  if (item.workflowState === 'submitted' || (item.isActive && item.reviewNote)) return 'below'
+  return item.isActive || item.workflowState === 'accepted' ? 'met' : 'inactive'
+}
+
 const visibleTasks = computed(() => tasks.value.filter(task => {
   if (taskFilter.value === 'mine') return task.assignedEmployeeId === employee.value?.id &&
     (task.isActive || task.workflowState === 'accepted')
@@ -243,6 +258,21 @@ async function performAction(path, text, body) {
   } finally {
     busy.value = false
   }
+}
+
+function changeAdministrator(person, grant) {
+  const notice = grant ? 'Права администратора выданы.' : 'Права администратора отозваны.'
+  return performAction('employees/' + person.id + '/administrator', notice, { isAdministrator: grant })
+}
+
+function archiveTask(task) {
+  const { name, projectId, assignedEmployeeId } = task
+  return performAction('tasks/' + task.id, 'Задача перемещена в неактивные.', {
+    name,
+    projectId,
+    assignedEmployeeId,
+    isActive: false,
+  })
 }
 
 function showMyTasks() {
@@ -685,31 +715,45 @@ async function save() {
         <section v-else-if="tab === 'employees'" class="card">
           <div class="table-wrap" role="region" aria-label="Список сотрудников" tabindex="0">
             <table class="catalog-table directory-table" role="table" aria-label="Сотрудники">
-              <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Сотрудник</th><th scope="col" role="columnheader">Логин</th><th scope="col" role="columnheader">Роль</th><th scope="col" role="columnheader">Действия</th></tr></thead>
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th scope="col" role="columnheader">Сотрудник</th>
+                  <th scope="col" role="columnheader">Логин</th>
+                  <th scope="col" role="columnheader">Роль</th>
+                  <th scope="col" role="columnheader">Действия</th>
+                </tr>
+              </thead>
               <tbody role="rowgroup">
                 <tr v-for="person in employees" :key="person.id" role="row">
-                  <td class="catalog-name" role="cell"><div class="directory-person">
-                    <span class="avatar" :data-avatar="person.avatar" aria-hidden="true">{{ avatarFor(person) }}</span>
-                    <strong>{{ person.name }}</strong>
-                  </div></td><td class="catalog-meta directory-login" role="cell">{{ person.login }}</td>
-                  <td class="catalog-status" role="cell"><span class="badge" :class="person.role === 'employee' ? 'inactive' : 'met'">
-                    {{ roleLabels[person.role] }}
-                  </span></td>
-                  <td class="catalog-actions" role="cell"><div class="row-actions">
-                    <button @click="openActivity(person)">Активность</button>
-                    <details v-if="person.role !== 'owner' && (person.role === 'employee' || isOwner)"
-                      class="action-menu" @click="closeActionMenu">
-                    <summary aria-label="Действия с сотрудником">···</summary>
-                    <div class="action-options">
-                    <button v-if="person.role === 'employee'" :disabled="busy"
-                      @click="performAction('employees/' + person.id + '/administrator', 'Права администратора выданы.', { isAdministrator: true })">Сделать администратором</button>
-                    <button v-else-if="isOwner" class="delete-link" :disabled="busy"
-                      @click="performAction('employees/' + person.id + '/administrator', 'Права администратора отозваны.', { isAdministrator: false })">Снять права</button>
-                    <button v-if="canRemoveEmployee(person)"
-                      class="delete-link" :disabled="busy" @click="openForm('employee', person, true)">Убрать</button>
+                  <td class="catalog-name" role="cell">
+                    <div class="directory-person">
+                      <span class="avatar" :data-avatar="person.avatar" aria-hidden="true">{{ avatarFor(person) }}</span>
+                      <strong>{{ person.name }}</strong>
                     </div>
-                    </details>
-                  </div></td>
+                  </td>
+                  <td class="catalog-meta directory-login" role="cell">{{ person.login }}</td>
+                  <td class="catalog-status" role="cell">
+                    <span class="badge" :class="person.role === 'employee' ? 'inactive' : 'met'">
+                      {{ roleLabels[person.role] }}
+                    </span>
+                  </td>
+                  <td class="catalog-actions" role="cell">
+                    <div class="row-actions">
+                      <button @click="openActivity(person)">Активность</button>
+                      <details v-if="person.role !== 'owner' && (person.role === 'employee' || isOwner)"
+                        class="action-menu" @click="closeActionMenu">
+                        <summary aria-label="Действия с сотрудником">···</summary>
+                        <div class="action-options">
+                          <button v-if="person.role === 'employee'" :disabled="busy"
+                            @click="changeAdministrator(person, true)">Сделать администратором</button>
+                          <button v-else-if="isOwner" class="delete-link" :disabled="busy"
+                            @click="changeAdministrator(person, false)">Снять права</button>
+                          <button v-if="canRemoveEmployee(person)" class="delete-link" :disabled="busy"
+                            @click="openForm('employee', person, true)">Убрать</button>
+                        </div>
+                      </details>
+                    </div>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -723,39 +767,45 @@ async function save() {
           </div>
           <div v-if="catalogRows.length" class="table-wrap" role="region" :aria-label="heading.title" tabindex="0">
             <table class="catalog-table" role="table" :aria-label="heading.title">
-              <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Название</th><th scope="col" role="columnheader">{{ tab === 'projects' ? 'Код' : 'Проект' }}</th><th scope="col" role="columnheader">Статус</th><th scope="col" role="columnheader">Действия</th></tr></thead>
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th scope="col" role="columnheader">Название</th>
+                  <th scope="col" role="columnheader">{{ tab === 'projects' ? 'Код' : 'Проект' }}</th>
+                  <th scope="col" role="columnheader">Статус</th>
+                  <th scope="col" role="columnheader">Действия</th>
+                </tr>
+              </thead>
               <tbody role="rowgroup">
-                  <tr v-for="item in catalogRows" :key="item.id" role="row">
+                <tr v-for="item in catalogRows" :key="item.id" role="row">
                   <td class="catalog-name" role="cell"><strong>{{ item.name }}</strong><small v-if="tab === 'tasks'">{{ item.assignedEmployeeName ?? 'Без исполнителя' }}</small>
                     <small v-if="item.reviewNote && (isAdministrator || item.assignedEmployeeId === employee.id)"
                       class="review-note">{{ item.reviewNote }}</small></td>
                   <td class="catalog-meta" role="cell"><span v-if="item.code || projectsById.get(item.projectId)?.code" class="project-key">{{ item.code ?? projectsById.get(item.projectId).code }}</span>{{ item.projectName }}</td>
-                  <td class="catalog-status" role="cell"><span class="badge" :class="item.workflowState === 'submitted' || (item.isActive && item.reviewNote) ? 'below' : item.isActive || item.workflowState === 'accepted' ? 'met' : 'inactive'">
-                    <i></i>{{ item.workflowState === 'accepted' ? 'Принята' : !item.isActive ? 'Неактивно' :
-                      item.workflowState === 'submitted' ? 'На проверке' : item.reviewNote ? 'На доработке' :
-                        tab === 'tasks' ? (isFreeTask(item) ? 'Свободна' : 'В работе') : 'Активен' }}
-                  </span></td>
-                  <td class="catalog-actions" role="cell"><div class="row-actions">
-                    <button v-if="tab === 'tasks' && isFreeTask(item)" class="row-primary" :disabled="busy"
-                      @click="claimTask(item)">Взять задачу</button>
-                    <button v-if="tab === 'tasks' && item.isActive && item.workflowState === 'open' && item.assignedEmployeeId === employee.id" :disabled="busy"
-                      class="row-primary" @click="performAction('tasks/' + item.id + '/submission', 'Задача отправлена на проверку.')">На проверку</button>
-                    <button v-if="isAdministrator && item.isActive && item.workflowState === 'submitted'" :disabled="busy"
-                      class="row-primary" @click="openReview(item)">Проверить</button>
-                    <details v-if="isAdministrator" class="action-menu" @click="closeActionMenu">
-                    <summary aria-label="Управление записью">···</summary>
-                    <div class="action-options">
-                    <button v-if="tab === 'tasks' && item.isActive" :disabled="busy"
-                      @click="openForm('assignment', item)">Назначить исполнителя</button>
-                    <button v-if="isAdministrator && tab === 'tasks' && item.isActive && item.workflowState !== 'submitted'" :disabled="busy"
-                      @click="performAction('tasks/' + item.id, 'Задача перемещена в неактивные.', {
-                        name: item.name, projectId: item.projectId, assignedEmployeeId: item.assignedEmployeeId, isActive: false,
-                      })">Убрать из активных</button>
-                    <button @click="openForm(heading.kind, item)">Изменить</button>
-                    <button class="delete-link" @click="openForm(heading.kind, item, true)">Удалить</button>
+                  <td class="catalog-status" role="cell">
+                    <span class="badge" :class="catalogBadge(item)"><i></i>{{ catalogStatus(item) }}</span>
+                  </td>
+                  <td class="catalog-actions" role="cell">
+                    <div class="row-actions">
+                      <button v-if="tab === 'tasks' && isFreeTask(item)" class="row-primary" :disabled="busy"
+                        @click="claimTask(item)">Взять задачу</button>
+                      <button v-if="tab === 'tasks' && item.isActive && item.workflowState === 'open' && item.assignedEmployeeId === employee.id"
+                        class="row-primary" :disabled="busy"
+                        @click="performAction('tasks/' + item.id + '/submission', 'Задача отправлена на проверку.')">На проверку</button>
+                      <button v-if="isAdministrator && item.isActive && item.workflowState === 'submitted'"
+                        class="row-primary" :disabled="busy" @click="openReview(item)">Проверить</button>
+                      <details v-if="isAdministrator" class="action-menu" @click="closeActionMenu">
+                        <summary aria-label="Управление записью">···</summary>
+                        <div class="action-options">
+                          <button v-if="tab === 'tasks' && item.isActive" :disabled="busy"
+                            @click="openForm('assignment', item)">Назначить исполнителя</button>
+                          <button v-if="tab === 'tasks' && item.isActive && item.workflowState !== 'submitted'"
+                            :disabled="busy" @click="archiveTask(item)">Убрать из активных</button>
+                          <button @click="openForm(heading.kind, item)">Изменить</button>
+                          <button class="delete-link" @click="openForm(heading.kind, item, true)">Удалить</button>
+                        </div>
+                      </details>
                     </div>
-                    </details>
-                  </div></td>
+                  </td>
                 </tr>
               </tbody>
             </table>

@@ -30,9 +30,9 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
         return entity is null ? NotFound() : entity;
     }
 
-    /// <summary>Создать запись в справочнике задач.</summary>
+    /// <summary>Создать задачу в выбранном проекте.</summary>
     /// <response code="201">Запись создана.</response>
-    /// <response code="409">Выбранный проект был удалён.</response>
+    /// <response code="404">Проект или исполнитель отсутствует в справочнике.</response>
     [HttpPost]
     [Authorize(Roles = EmployeeRoles.Administrators)]
     [ProducesResponseType(403)]
@@ -70,8 +70,7 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
     }
 
     /// <summary>Изменить карточку задачи.</summary>
-    /// <response code="404">Запись не найдена.</response>
-    /// <response code="409">Выбранный проект был удалён.</response>
+    /// <response code="404">Задача, проект или исполнитель отсутствует в справочнике.</response>
     [HttpPut("{id:int}")]
     [Authorize(Roles = EmployeeRoles.Administrators)]
     [ProducesResponseType(403)]
@@ -247,9 +246,11 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
 
         task.WorkflowState = accepted ? TaskStates.Accepted : TaskStates.Open;
         task.IsActive = !accepted;
-        task.ReviewNote = string.IsNullOrWhiteSpace(note)
-            ? accepted ? null : "Задача возвращена на доработку."
-            : note.Trim();
+        task.ReviewNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        if (!accepted && task.ReviewNote is null)
+        {
+            task.ReviewNote = "Задача возвращена на доработку.";
+        }
         await db.SaveChangesAsync(ct);
         var result = (await FindView(id, ct))!;
         await transaction.CommitAsync(ct);

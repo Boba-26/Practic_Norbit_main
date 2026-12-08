@@ -21,9 +21,18 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
         {
             if (seed && existingOwner.IsDemo)
             {
-                if (!existingOwner.ExpandedDemoSeeded) await SeedExpandedDemoAsync(existingOwner, DemoEmployeePassword, demo: true);
-                if (!existingOwner.FreeDemoTasksSeeded) await SeedFreeTasksAsync(existingOwner);
-                if (!existingOwner.DemoJournalChecked) await ReconcileDemoJournalAsync(existingOwner);
+                if (!existingOwner.ExpandedDemoSeeded)
+                {
+                    await SeedExpandedDemoAsync(existingOwner, DemoEmployeePassword, demo: true);
+                }
+                if (!existingOwner.FreeDemoTasksSeeded)
+                {
+                    await SeedFreeTasksAsync(existingOwner);
+                }
+                if (!existingOwner.DemoJournalChecked)
+                {
+                    await ReconcileDemoJournalAsync(existingOwner);
+                }
                 await transaction.CommitAsync();
             }
             return;
@@ -49,10 +58,10 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
             throw new InvalidOperationException("Логин admin уже занят в существующей базе.");
         }
 
-        var empty = (seed || sample) &&
+        var seedNewDatabase = (seed || sample) &&
             !await db.Employees.AnyAsync() && !await db.Projects.AnyAsync();
         var owner = AddEmployee("admin", "Алексей Орлов", demo ? "admin" : password!, EmployeeRoles.Owner, demo);
-        if (empty)
+        if (seedNewDatabase)
         {
             var employeePassword = demo ? DemoEmployeePassword : samplePassword!;
             await SeedDemoAsync(owner, employeePassword, demo);

@@ -25,7 +25,8 @@ public sealed class SessionsController(TrackerDb db, IPasswordHasher<Employee> h
     {
         var login = input.Login.ToLowerInvariant();
         var employee = await db.Employees.SingleOrDefaultAsync(item => item.Login == login && item.IsEnabled, ct);
-        if (employee is null || !HttpContext.RequestServices.GetRequiredService<EmployeeSession>().CanSignIn(employee, HttpContext))
+        var sessions = HttpContext.RequestServices.GetRequiredService<EmployeeSession>();
+        if (employee is null || !sessions.CanSignIn(employee, HttpContext))
         {
             return Problem(statusCode: 401, title: "Неверный логин или пароль.");
         }
@@ -41,11 +42,15 @@ public sealed class SessionsController(TrackerDb db, IPasswordHasher<Employee> h
         var now = DateTimeOffset.UtcNow;
         var expires = now.Add(EmployeeSession.Lifetime);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        // Пока проверялся пароль, администратор мог закрыть доступ сотруднику.
         if (!await db.Employees.AnyAsync(item => item.Id == employee.Id && item.IsEnabled, ct))
         {
             return Problem(statusCode: 401, title: "Неверный логин или пароль.");
         }
-        if (updatedHash is not null) employee.PasswordHash = updatedHash;
+        if (updatedHash is not null)
+        {
+            employee.PasswordHash = updatedHash;
+        }
         var nowUnix = now.ToUnixTimeSeconds();
         await db.EmployeeSessions.Where(session => session.ExpiresAtUnix <= nowUnix).ExecuteDeleteAsync(ct);
         if (EmployeeSession.GetToken(User) is { } previousToken)
