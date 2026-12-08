@@ -16,6 +16,14 @@ const employee = ref(null)
 const booting = ref(true)
 const credentials = ref({ login: '', password: '' })
 const tab = ref('journal')
+const darkTheme = ref(localStorage.getItem('tabel-theme') === 'dark')
+const themeLabel = computed(() => darkTheme.value ? 'Включить светлую тему' : 'Включить тёмную тему')
+const showMyTasksLink = ref(false)
+
+function toggleTheme() {
+  darkTheme.value = !darkTheme.value
+  localStorage.setItem('tabel-theme', darkTheme.value ? 'dark' : 'light')
+}
 const filter = ref('day')
 const selectedDay = ref(today)
 const selectedMonth = ref(today.slice(0, 7))
@@ -55,13 +63,21 @@ const isOwner = computed(() => employee.value?.role === 'owner')
 const navigation = computed(() => isAdministrator.value
   ? [...tabs, { id: 'employees', name: 'Сотрудники', icon: '♙' }] : tabs)
 const roleLabels = { owner: 'Главный администратор', administrator: 'Администратор', employee: 'Сотрудник' }
+const isFreeTask = task => task.isActive && task.workflowState === 'open' && task.assignedEmployeeId == null
 const visibleTasks = computed(() => tasks.value.filter(task => {
   if (taskFilter.value === 'mine') return task.isActive && task.assignedEmployeeId === employee.value?.id
+  if (taskFilter.value === 'free') return isFreeTask(task)
   if (taskFilter.value === 'submitted') return task.isActive && task.workflowState === 'submitted'
   if (taskFilter.value === 'inactive') return !task.isActive
   return task.isActive
 }))
 const reviewCount = computed(() => tasks.value.filter(task => task.isActive && task.workflowState === 'submitted').length)
+const taskViews = computed(() => [
+  { id: 'active', name: 'Активные' }, { id: 'mine', name: 'Мои задачи' },
+  { id: 'free', name: 'Свободные', count: tasks.value.filter(isFreeTask).length },
+  ...(isAdministrator.value ? [{ id: 'submitted', name: 'На проверке', count: reviewCount.value }] : []),
+  { id: 'inactive', name: 'Архив' },
+])
 const catalogRows = computed(() => tab.value === 'projects' ? projects.value : visibleTasks.value)
 const filters = [
   { id: 'day', name: 'День' }, { id: 'month', name: 'Месяц' }, { id: 'all', name: 'Всё время' },
@@ -98,7 +114,8 @@ const modalTitle = computed(() => {
 const dateForNewEntry = computed(() => filter.value === 'day' && selectedDay.value ? selectedDay.value : today)
 const decimalHours = /^(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/
 const projectsById = computed(() => new Map(projects.value.map(project => [project.id, project])))
-const activeTasks = computed(() => tasks.value.filter(item => item.isActive))
+const activeTasks = computed(() => tasks.value.filter(task =>
+  task.isActive && (task.assignedEmployeeId === employee.value?.id || isFreeTask(task))))
 const normalizeTaskSearch = text => text.toLowerCase().replaceAll('ё', 'е')
 const matchingEntryTasks = computed(() => {
   const terms = normalizeTaskSearch(entryTaskSearch.value).trim().split(/\s+/).filter(Boolean)
@@ -133,10 +150,10 @@ const formatRowDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 
 const displayRowDate = value => formatRowDate.format(new Date(value + 'T12:00:00'))
 
 const heading = computed(() => {
-  if (tab.value === 'employees') return ['Сотрудники', 'Аккаунты, права доступа и активность', 'employee']
-  if (tab.value === 'projects') return ['Проекты', 'Справочник проектов компании', 'project']
-  if (tab.value === 'tasks') return ['Задачи', 'Справочник задач по проектам', 'task']
-  return ['Журнал времени', '', 'entry']
+  if (tab.value === 'employees') return { title: 'Сотрудники', kind: 'employee' }
+  if (tab.value === 'projects') return { title: 'Проекты', kind: 'project' }
+  if (tab.value === 'tasks') return { title: 'Задачи', kind: 'task' }
+  return { title: 'Журнал времени', kind: 'entry' }
 })
 
 function handleError(failure, target = error) {
@@ -164,6 +181,7 @@ function clearSession() {
   tab.value = 'journal'
   loading.value = false
   message.value = ''
+  showMyTasksLink.value = false
   error.value = ''
   if (dialog.value?.open) dialog.value.close()
 }
@@ -194,18 +212,34 @@ async function performAction(path, text, body) {
   busy.value = true
   error.value = ''
   message.value = ''
+  showMyTasksLink.value = false
   try {
     await api(path, 'PUT', body)
     await refresh()
     message.value = text
+    return true
   } catch (failure) {
     handleError(failure)
-    if (failure.status === 403 && employee.value) {
+    if ([403, 409].includes(failure.status) && employee.value) {
       await loadCatalogs().catch(nextFailure => handleError(nextFailure))
     }
   } finally {
     busy.value = false
   }
+}
+
+function showMyTasks() {
+  showMyTasksLink.value = false
+  taskFilter.value = 'mine'
+  openTab('tasks')
+}
+
+function closeActionMenu(event) {
+  if (event.target.closest('button')) event.currentTarget.open = false
+}
+
+async function claimTask(task) {
+  if (await performAction('tasks/' + task.id + '/claim', 'Задача добавлена в «Мои задачи».')) showMyTasks()
 }
 
 async function loadJournal() {
@@ -343,6 +377,7 @@ async function logout() {
 async function openForm(kind, item = null, removing = false) {
   error.value = ''
   message.value = ''
+  showMyTasksLink.value = false
   formError.value = ''
   modal.value = { kind, item, removing }
   if (kind === 'entry') {
@@ -437,6 +472,8 @@ function closeForm() {
 async function save() {
   if (savedCredentials.value || !kinds[modal.value?.kind]) return
   const { kind, item, removing } = modal.value
+  const takingFreeTask = kind === 'entry' && !removing && activeTasks.value.some(task =>
+    task.id === form.value.taskId && task.id !== item?.taskId && isFreeTask(task))
   let path = kinds[kind].path + (item ? '/' + item.id : '') + (kinds[kind].suffix ?? '')
   formError.value = ''
   let payload = removing ? undefined : form.value
@@ -476,11 +513,19 @@ async function save() {
     }
     dialog.value.close()
     message.value = removing ? (kind === 'employee' ? 'Сотрудник удалён из списка.' : 'Запись удалена.')
-      : kind === 'rejection' ? 'Задача возвращена исполнителю.' : 'Изменения сохранены.'
+      : takingFreeTask ? 'Время записано. Задача теперь у вас.' :
+        kind === 'rejection' ? 'Задача возвращена исполнителю.' : 'Изменения сохранены.'
+    showMyTasksLink.value = takingFreeTask
     if (removing && kind === 'entry' && rows.value.length === 1 && page.value > 1) page.value--
     await refresh()
   } catch (failure) {
     handleError(failure, dialog.value.open ? formError : error)
+    if (kind === 'entry' && failure.status === 409) {
+      await loadCatalogs().catch(nextFailure => handleError(nextFailure, formError))
+      if (form.value.taskId !== item?.taskId && !activeTasks.value.some(task => task.id === form.value.taskId)) {
+        form.value.taskId = ''
+      }
+    }
   } finally {
     busy.value = false
   }
@@ -510,7 +555,7 @@ async function save() {
     </section>
   </main>
 
-  <div v-else class="shell">
+  <div v-else class="shell" :data-theme="darkTheme ? 'dark' : 'light'">
     <a class="skip-link" href="#workspace">К содержимому</a>
     <header class="masthead">
       <div class="brand"><span class="brand-icon" aria-hidden="true">◷</span> Табель</div>
@@ -523,20 +568,25 @@ async function save() {
       <div class="profile"><button type="button" class="profile-button" aria-label="Мой профиль" @click="openForm('profile')">
         <span class="avatar" :data-avatar="employee.avatar" aria-hidden="true">{{ avatarFor(employee) }}</span><span class="profile-identity">
           <strong>{{ employee.name }}</strong><small>{{ roleLabels[employee.role] }}</small></span></button>
+        <button type="button" class="theme-button" :aria-label="themeLabel" :title="themeLabel" @click="toggleTheme">
+          <span aria-hidden="true">{{ darkTheme ? '☀' : '☾' }}</span>
+        </button>
         <button type="button" class="link-button" @click="logout">Выйти</button></div>
     </header>
 
     <main id="workspace" class="workspace" tabindex="-1">
       <div class="content">
         <div class="page-heading">
-          <div><h1>{{ heading[0] }}</h1><p v-if="heading[1]">{{ heading[1] }}</p></div>
-          <button v-if="tab === 'journal' || (isAdministrator && heading[2])" class="primary" @click="openForm(heading[2])">
-            <span aria-hidden="true">＋</span> {{ kinds[heading[2]].newTitle }}
+          <h1>{{ heading.title }}</h1>
+          <button v-if="tab === 'journal' || isAdministrator" class="primary" @click="openForm(heading.kind)">
+            <span aria-hidden="true">＋</span> {{ kinds[heading.kind].newTitle }}
           </button>
         </div>
 
         <p v-if="error" class="notice danger" role="alert">{{ error }}</p>
-        <p v-if="message" class="notice success" role="status">{{ message }}</p>
+        <div v-if="message" class="notice success status-line" role="status"><span>{{ message }}</span>
+          <button v-if="showMyTasksLink" class="link-button" @click="showMyTasks">Мои задачи →</button>
+        </div>
 
         <template v-if="tab === 'journal'">
           <div class="toolbar" aria-label="Фильтры журнала">
@@ -559,7 +609,6 @@ async function save() {
           <section class="card" :aria-busy="loading">
             <header class="card-heading"><div><h2>Проводки</h2><p v-if="day" class="period-caption">{{ displayDate(day.date) }}</p></div>
               <div v-if="journal" class="journal-summary" aria-label="Итог по часам">
-                <span class="summary-count">Проводок: {{ journal.totalCount }}</span>
                 <span class="summary-hours"><strong>{{ formatHours(journal.totalHours) }}</strong>
                   {{ day ? 'из ' + formatHours(day.targetHours) + ' ч' : 'ч' }}</span>
                 <span v-if="day" class="badge" :class="day.status"><i></i>{{ statusText[day.status] }}</span>
@@ -578,8 +627,13 @@ async function save() {
                     <td class="description" role="cell">{{ item.description }}</td><td class="hours" role="cell">{{ formatHours(item.hours) }} ч</td>
                     <td class="entry-actions" role="cell"><div class="row-actions">
                       <button v-if="item.attachmentCount" @click="openAttachments(item)">Файлы ({{ item.attachmentCount }})</button>
-                      <button @click="openForm('entry', item)">Изменить</button>
-                      <button class="delete-link" @click="openForm('entry', item, true)">Удалить</button>
+                      <details class="action-menu" @click="closeActionMenu">
+                        <summary aria-label="Действия с проводкой">···</summary>
+                        <div class="action-options">
+                          <button @click="openForm('entry', item)">Изменить</button>
+                          <button class="delete-link" @click="openForm('entry', item, true)">Удалить</button>
+                        </div>
+                      </details>
                     </div></td>
                   </tr>
                 </tbody>
@@ -600,7 +654,6 @@ async function save() {
         </template>
 
         <section v-else-if="tab === 'employees'" class="card">
-          <div class="card-heading"><h2>Список сотрудников</h2><span>{{ employees.length }}</span></div>
           <div class="table-wrap" role="region" aria-label="Список сотрудников" tabindex="0">
             <table>
               <thead><tr><th>Сотрудник</th><th>Логин</th><th>Роль</th><th>Действия</th></tr></thead>
@@ -615,14 +668,19 @@ async function save() {
                   </span></td>
                   <td><div class="row-actions">
                     <button @click="openActivity(person)">Активность</button>
-                    <span v-if="person.role === 'owner'" class="hint">Роль защищена</span>
-                    <button v-else-if="person.role === 'employee'" :disabled="busy"
+                    <details v-if="person.role !== 'owner' && (person.role === 'employee' || isOwner)"
+                      class="action-menu" @click="closeActionMenu">
+                    <summary aria-label="Действия с сотрудником">···</summary>
+                    <div class="action-options">
+                    <button v-if="person.role === 'employee'" :disabled="busy"
                       @click="performAction('employees/' + person.id + '/administrator', 'Права администратора выданы.', { isAdministrator: true })">Сделать администратором</button>
                     <button v-else-if="isOwner" class="delete-link" :disabled="busy"
                       @click="performAction('employees/' + person.id + '/administrator', 'Права администратора отозваны.', { isAdministrator: false })">Снять права</button>
                     <button v-if="canShowCredentials(person)" :disabled="busy" @click="openCredentials(person)">Показать данные для входа</button>
                     <button v-if="canShowCredentials(person)"
                       class="delete-link" :disabled="busy" @click="openForm('employee', person, true)">Убрать</button>
+                    </div>
+                    </details>
                   </div></td>
                 </tr>
               </tbody>
@@ -631,14 +689,11 @@ async function save() {
         </section>
 
         <section v-else class="card">
-          <div class="card-heading"><h2>{{ heading[0] }}</h2><span>{{ catalogRows.length }}</span></div>
-          <div v-if="tab === 'tasks'" class="catalog-filter">
-            <label>Показать задачи
-              <select v-model="taskFilter"><option value="active">Активные</option><option value="mine">Мои задачи</option>
-                <option v-if="isAdministrator" value="submitted">На проверке ({{ reviewCount }})</option><option value="inactive">Неактивные и принятые</option></select>
-            </label>
+          <div v-if="tab === 'tasks'" class="catalog-filter task-views" role="group" aria-label="Списки задач">
+            <button type="button" v-for="view in taskViews" :key="view.id" :aria-pressed="taskFilter === view.id"
+              @click="taskFilter = view.id">{{ view.name }} <span v-if="view.count">{{ view.count }}</span></button>
           </div>
-          <div v-if="catalogRows.length" class="table-wrap" role="region" :aria-label="heading[0]" tabindex="0">
+          <div v-if="catalogRows.length" class="table-wrap" role="region" :aria-label="heading.title" tabindex="0">
             <table>
               <thead><tr><th>Название</th><th>{{ tab === 'projects' ? 'Код' : 'Проект' }}</th><th>Статус</th><th>Действия</th></tr></thead>
               <tbody>
@@ -648,23 +703,31 @@ async function save() {
                   <td><span v-if="item.code || projectsById.get(item.projectId)?.code" class="project-key">{{ item.code ?? projectsById.get(item.projectId).code }}</span>{{ item.projectName }}</td>
                   <td><span class="badge" :class="item.workflowState === 'submitted' || (item.isActive && item.reviewNote) ? 'below' : item.isActive || item.workflowState === 'accepted' ? 'met' : 'inactive'">
                     <i></i>{{ item.workflowState === 'accepted' ? 'Принята' : !item.isActive ? 'Неактивно' :
-                      item.workflowState === 'submitted' ? 'На проверке' : item.reviewNote ? 'На доработке' : tab === 'tasks' ? 'В работе' : 'Активен' }}
+                      item.workflowState === 'submitted' ? 'На проверке' : item.reviewNote ? 'На доработке' :
+                        tab === 'tasks' ? (isFreeTask(item) ? 'Свободна' : 'В работе') : 'Активен' }}
                   </span></td>
                   <td><div class="row-actions">
+                    <button v-if="tab === 'tasks' && isFreeTask(item)" class="row-primary" :disabled="busy"
+                      @click="claimTask(item)">Взять задачу</button>
                     <button v-if="tab === 'tasks' && item.isActive && item.workflowState === 'open' && item.assignedEmployeeId === employee.id" :disabled="busy"
-                      @click="performAction('tasks/' + item.id + '/submission', 'Задача отправлена на проверку.')">Отправить на проверку</button>
+                      class="row-primary" @click="performAction('tasks/' + item.id + '/submission', 'Задача отправлена на проверку.')">На проверку</button>
                     <button v-if="isAdministrator && item.isActive && item.workflowState === 'submitted'" :disabled="busy"
-                      @click="performAction('tasks/' + item.id + '/acceptance', 'Задача принята и перемещена в неактивные.')">Принять</button>
+                      class="row-primary" @click="performAction('tasks/' + item.id + '/acceptance', 'Задача принята.')">Принять</button>
                     <button v-if="isAdministrator && item.isActive && item.workflowState === 'submitted'" :disabled="busy"
                       @click="openForm('rejection', item)">Отклонить</button>
-                    <button v-if="isAdministrator && tab === 'tasks' && item.isActive" :disabled="busy"
+                    <details v-if="isAdministrator" class="action-menu" @click="closeActionMenu">
+                    <summary aria-label="Управление записью">···</summary>
+                    <div class="action-options">
+                    <button v-if="tab === 'tasks' && item.isActive" :disabled="busy"
                       @click="openForm('assignment', item)">Назначить исполнителя</button>
                     <button v-if="isAdministrator && tab === 'tasks' && item.isActive && item.workflowState !== 'submitted'" :disabled="busy"
                       @click="performAction('tasks/' + item.id, 'Задача перемещена в неактивные.', {
                         name: item.name, projectId: item.projectId, assignedEmployeeId: item.assignedEmployeeId, isActive: false,
                       })">Убрать из активных</button>
-                    <button v-if="isAdministrator" @click="openForm(heading[2], item)">Изменить</button>
-                    <button v-if="isAdministrator" class="delete-link" @click="openForm(heading[2], item, true)">Удалить</button>
+                    <button @click="openForm(heading.kind, item)">Изменить</button>
+                    <button class="delete-link" @click="openForm(heading.kind, item, true)">Удалить</button>
+                    </div>
+                    </details>
                   </div></td>
                 </tr>
               </tbody>
@@ -672,7 +735,6 @@ async function save() {
           </div>
           <div v-else class="empty">
             <strong>{{ tab === 'projects' ? 'Проектов пока нет' : 'В этом списке пока нет задач' }}</strong>
-            <button v-if="isAdministrator" class="link-button" @click="openForm(heading[2])">{{ kinds[heading[2]].newTitle }}</button>
           </div>
         </section>
       </div>
@@ -680,7 +742,7 @@ async function save() {
     </main>
   </div>
 
-  <dialog ref="dialog" :class="{ 'activity-dialog': modal?.kind === 'activity' }" aria-labelledby="modal-heading"
+  <dialog ref="dialog" :data-theme="darkTheme ? 'dark' : 'light'" :class="{ 'activity-dialog': modal?.kind === 'activity' }" aria-labelledby="modal-heading"
     @cancel="busy && $event.preventDefault()" @close="closeForm">
     <form v-if="modal" @submit.prevent="save">
       <div class="dialog-heading">
@@ -754,16 +816,18 @@ async function save() {
             <option value="" disabled>Выберите задачу</option>
             <option v-if="modal.item?.taskIsActive === false" :value="modal.item.taskId">{{ modal.item.taskName }}</option>
             <option v-else-if="selectedOutsideSearch" :value="selectedOutsideSearch.id">{{ selectedOutsideSearch.name }} · выбрана</option>
+            <option v-else-if="modal.item && !activeTasks.some(task => task.id === modal.item.taskId)"
+              :value="modal.item.taskId">{{ modal.item.taskName }}</option>
             <optgroup v-if="myEntryTasks.length" label="Назначены мне">
               <option v-for="item in myEntryTasks" :key="item.id" :value="item.id">{{ item.name }} · {{ item.projectName }}</option>
             </optgroup>
-            <optgroup v-for="project in taskGroups" :key="project.id" :label="project.name">
+            <optgroup v-for="project in taskGroups" :key="project.id" :label="'Свободные · ' + project.name">
               <option v-for="item in project.tasks" :key="item.id" :value="item.id">{{ item.name }}</option>
             </optgroup>
           </select>
         </label>
         <p v-if="modal.item?.taskIsActive === false" class="hint">Задача неактивна. В этой проводке её нельзя заменить.</p>
-        <p v-else-if="!activeTasks.length" class="hint">Добавьте активную задачу в разделе «Задачи».</p>
+        <p v-else-if="!activeTasks.length" class="hint">Сейчас нет ваших или свободных задач.</p>
         <p v-else-if="!matchingEntryTasks.length" class="hint" role="status">По этому запросу задач нет.</p>
         <div class="form-grid">
           <label>Дата <input v-model="form.date" type="date" :autofocus="modal.item?.taskIsActive === false" required></label>

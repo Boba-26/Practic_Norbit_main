@@ -81,6 +81,7 @@ public sealed class Employee
     public bool HasCustomPassword { get; set; }
     public string? ProtectedPassword { get; set; }
     public bool ExpandedDemoSeeded { get; set; }
+    public bool FreeDemoTasksSeeded { get; set; }
 }
 
 public sealed class TimeEntry

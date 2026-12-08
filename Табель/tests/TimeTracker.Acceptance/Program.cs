@@ -94,6 +94,7 @@ await Send(first, "POST", "tasks", 404, new { name = "Нет проекта", pr
 var task = Id(await Send(first, "POST", "tasks", 201, Task("Интеграция")));
 var otherProject = Id(await Send(first, "POST", "projects", 201, new { name = "Внутренние сервисы", code = "Y" + key, isActive = true }));
 var alternate = Id(await Send(first, "POST", "tasks", 201, new { name = "Документация", projectId = otherProject, isActive = true }));
+var secondTask = Id(await Send(first, "POST", "tasks", 201, new { name = "Подготовка примеров", projectId = otherProject, isActive = true }));
 var taskPath = $"tasks/{task}";
 var taskCard = await Send(first, "GET", taskPath, 200);
 Check(taskCard.GetProperty("projectId").GetInt32() == project, "Задача связана с выбранным проектом");
@@ -111,6 +112,10 @@ await Send(first, "POST", "time-entries", 400, Entry(task, 1, "2026-12-08T12:00:
 await Send(first, "POST", "time-entries", 404, Entry(int.MaxValue, 1));
 await Send(first, "POST", "time-entries", 400, new { date = day, hours = 1, taskId = task, description = "строка\nвторая" });
 var entry = Id(await Send(first, "POST", "time-entries", 201, Entry(task, 3.25m)));
+var claimedByEntry = await Send(first, "GET", taskPath, 200);
+Check(claimedByEntry.GetProperty("assignedEmployeeId").GetInt32() == firstId, "Первая проводка назначает свободную задачу");
+await Send(second, "PUT", taskPath + "/claim", 409);
+await Send(second, "POST", "time-entries", 409, Entry(task, 1));
 var entryPath = $"time-entries/{entry}";
 await Summary(first, 3.25m, "below");
 var repeat = Id(await Send(first, "POST", "time-entries", 201, Entry(task, 4.75m)));
@@ -153,15 +158,15 @@ await Summary(second, 0, "below");
 await Send(second, "GET", entryPath, 404);
 await Send(second, "PUT", entryPath, 404, Entry(alternate, 1));
 await Send(second, "DELETE", entryPath, 404);
-await Send(second, "POST", "time-entries", 201, Entry(alternate, 24));
+await Send(second, "POST", "time-entries", 201, Entry(secondTask, 24));
 await Summary(second, 24, "above");
 // Даже минимальная положительная десятичная длительность должна нарушить лимит в 24 часа.
 const decimal smallestHour = 0.0000000000000000000000000001m;
-await Send(second, "POST", "time-entries", 409, Entry(alternate, smallestHour));
-await Send(second, "POST", "time-entries", 201, Entry(alternate, 7.999m, precisionDay));
-await Send(second, "POST", "time-entries", 201, Entry(alternate, 0.001m, precisionDay));
+await Send(second, "POST", "time-entries", 409, Entry(secondTask, smallestHour));
+await Send(second, "POST", "time-entries", 201, Entry(secondTask, 7.999m, precisionDay));
+await Send(second, "POST", "time-entries", 201, Entry(secondTask, 0.001m, precisionDay));
 await Summary(second, 8, "met", precisionDay);
-var exactEntry = await Send(second, "POST", "time-entries", 201, Entry(alternate, smallestHour, precisionDay));
+var exactEntry = await Send(second, "POST", "time-entries", 201, Entry(secondTask, smallestHour, precisionDay));
 Check(exactEntry.GetProperty("hours").GetDecimal() == smallestHour, "Дробная длительность сохранена точно");
 var exactDay = await Send(second, "GET", $"time-entries?date={precisionDay}", 200);
 Check(exactDay.GetProperty("day").GetProperty("status").GetString() == "above", "Статус учитывает даже минимальное превышение нормы");
@@ -200,6 +205,16 @@ await Send(first, "DELETE", $"time-entries/{repeat}", 404);
 var afterDelete = await Week(first, day, weekStart, weekEnd);
 CheckStatus(afterDelete[1], 16, "above");
 var disposableProject = Id(await Send(first, "POST", "projects", 201, new { name = "Архив", code = "X" + key, isActive = false }));
+var claimRace = Id(await Send(first, "POST", "tasks", 201, new { name = "Свободная задача", projectId = otherProject, isActive = true }));
+using (var request1 = Request("PUT", $"tasks/{claimRace}/claim", null))
+using (var request2 = Request("PUT", $"tasks/{claimRace}/claim", null))
+{
+    var claims = await System.Threading.Tasks.Task.WhenAll(first.SendAsync(request1), second.SendAsync(request2));
+    using var left = claims[0];
+    using var right = claims[1];
+    Check(claims.Select(item => (int)item.StatusCode).Order().SequenceEqual([200, 409]),
+        "У одной свободной задачи может быть только один исполнитель");
+}
 var disposableTask = Id(await Send(first, "POST", "tasks", 201, new { name = "Архив", projectId = disposableProject, isActive = false }));
 await Send(first, "DELETE", $"tasks/{disposableTask}", 204);
 var assigned = Id(await Send(first, "POST", "tasks", 201, new
@@ -232,6 +247,7 @@ Check(!accepted.GetProperty("isActive").GetBoolean() && accepted.GetProperty("wo
     "Приёмка закрывает задачу для новых списаний");
 await Send(second, "POST", "time-entries", 409, Entry(assigned, 1, "2026-12-11"));
 await Send(first, "DELETE", assignedPath, 204);
+await Send(first, "DELETE", $"tasks/{claimRace}", 204);
 await Send(first, "DELETE", $"projects/{disposableProject}", 204);
 await Send(first, "GET", $"employees/{secondId}/activity?date=08.12.2026", 400);
 var activity = await Send(first, "GET", $"employees/{secondId}/activity?date={day}", 200);

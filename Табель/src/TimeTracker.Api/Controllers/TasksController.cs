@@ -145,6 +145,32 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
         return result;
     }
 
+    /// <summary>Взять свободную активную задачу в работу.</summary>
+    [HttpPut("{id:int}/claim")]
+    [ProducesResponseType(typeof(TaskView), 200)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
+    public async Task<ActionResult<TaskView>> Claim(int id, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var task = await db.Tasks.FindAsync([id], ct);
+        if (task is null)
+        {
+            return NotFound();
+        }
+        var employeeId = EmployeeSession.GetEmployeeId(User);
+        if (!task.IsActive || task.WorkflowState != TaskStates.Open ||
+            (task.AssignedEmployeeId is { } assigneeId && assigneeId != employeeId))
+        {
+            return Problem(statusCode: 409, title: "Задача больше не свободна.");
+        }
+        task.AssignedEmployeeId = employeeId;
+        await db.SaveChangesAsync(ct);
+        var result = (await FindView(id, ct))!;
+        await transaction.CommitAsync(ct);
+        return result;
+    }
+
     /// <summary>Передать свою активную задачу на приёмку.</summary>
     [HttpPut("{id:int}/submission")]
     [ProducesResponseType(typeof(TaskView), 200)]

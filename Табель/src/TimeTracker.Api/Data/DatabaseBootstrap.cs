@@ -18,9 +18,10 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
         var existingOwner = await db.Employees.SingleOrDefaultAsync(employee => employee.Role == EmployeeRoles.Owner);
         if (existingOwner is not null)
         {
-            if (seed && existingOwner.IsDemo && !existingOwner.ExpandedDemoSeeded)
+            if (seed && existingOwner.IsDemo)
             {
-                await SeedExpandedDemoAsync(existingOwner);
+                if (!existingOwner.ExpandedDemoSeeded) await SeedExpandedDemoAsync(existingOwner);
+                if (!existingOwner.FreeDemoTasksSeeded) await SeedFreeTasksAsync(existingOwner);
                 await transaction.CommitAsync();
             }
             return;
@@ -47,6 +48,7 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
         {
             await SeedDemoAsync(owner);
             await SeedExpandedDemoAsync(owner);
+            await SeedFreeTasksAsync(owner);
         }
         else
         {
@@ -167,6 +169,32 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
                     "Сверка результатов и подготовка материалов");
             }
         }
+        await db.SaveChangesAsync();
+    }
+
+    private async Task SeedFreeTasksAsync(Employee owner)
+    {
+        var examples = new (string ProjectCode, string Name)[]
+        {
+            ("PORTAL", "Проверка уведомлений в личном кабинете"),
+            ("REPORT", "Сверка показателей нового отчёта"),
+            ("MOBILE", "Проверка формы обратной связи"),
+            ("DESK", "Подготовка шаблонов ответов"),
+            ("DOCFLOW", "Проверка выгрузки согласованных документов"),
+            ("ONBRD", "Обновление чек-листа первого рабочего дня")
+        };
+        var codes = examples.Select(item => item.ProjectCode).ToArray();
+        var projectIds = await db.Projects.Where(project => project.IsActive && codes.Contains(project.Code))
+            .ToDictionaryAsync(project => project.Code, project => project.Id);
+        foreach (var example in examples)
+        {
+            if (projectIds.TryGetValue(example.ProjectCode, out var projectId) &&
+                !await db.Tasks.AnyAsync(task => task.ProjectId == projectId && task.Name == example.Name))
+            {
+                db.Tasks.Add(new WorkTask { Name = example.Name, ProjectId = projectId, IsActive = true });
+            }
+        }
+        owner.FreeDemoTasksSeeded = true;
         await db.SaveChangesAsync();
     }
 

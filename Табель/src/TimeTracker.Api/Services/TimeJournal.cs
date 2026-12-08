@@ -134,6 +134,11 @@ public sealed class TimeJournal(TrackerDb db)
         {
             return new EntryWriteResult(EntryWriteStatus.TaskInactive);
         }
+        var choosingTask = entry?.TaskId != task.Id;
+        if (choosingTask && task.AssignedEmployeeId is { } assigneeId && assigneeId != employeeId)
+        {
+            return new EntryWriteResult(EntryWriteStatus.TaskAlreadyAssigned);
+        }
 
         var date = input.Date!.Value;
         var excludedId = id.GetValueOrDefault();
@@ -144,6 +149,10 @@ public sealed class TimeJournal(TrackerDb db)
             return new EntryWriteResult(EntryWriteStatus.DailyLimitExceeded, AvailableHours: available);
         }
 
+        if (choosingTask && task.AssignedEmployeeId is null && task.WorkflowState == TaskStates.Open)
+        {
+            task.AssignedEmployeeId = employeeId;
+        }
         if (entry is null)
         {
             entry = new TimeEntry { EmployeeId = employeeId, Description = "" };
@@ -181,6 +190,7 @@ internal enum EntryWriteStatus
     TaskMissing,
     TaskLocked,
     TaskInactive,
+    TaskAlreadyAssigned,
     DailyLimitExceeded
 }
 
