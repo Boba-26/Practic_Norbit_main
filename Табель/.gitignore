@@ -1,9 +1,0 @@
-node_modules/
-build-check/
-src/TimeTracker.Api/wwwroot/
-*.db
-*.db-shm
-*.db-wal
-*.db-journal
-*.log
-/.db-backups/

@@ -4,7 +4,7 @@
 
 ## Итоговый проект «Табель»
 
-[Документация для проверяющего](Табель/README.md) · [Скачать Docker-архив](artifacts/Tabel-Docker.zip?raw=true) · [Коллекция Postman](Табель/postman/TimeTracker.postman_collection.json) · [Скриншоты API](Табель/postman/screenshots/)
+Исходный код и материалы для сдачи доступны в отдельном репозитории [Norbit-Tabel](https://github.com/Boba-26/Norbit-Tabel).
 
 ## Задания
 
@@ -16,4 +16,4 @@
 | 04 | [CRUD через ADO.NET и Entity Framework Core](tasks/SQL/CRUD.md) | Консольная утилита для каталога `NorbitStore` с двумя реализациями доступа к данным. |
 | 05 | [HTTP-запросы в Postman](tasks/HTTP/) | Курсы Банка России, создание и получение списка сотрудников, скриншоты запросов и ответов. |
 | 06 | [Итоговое задание — учёт рабочего времени](tasks/TimeTracker/) | ASP.NET Core Web API, EF Core, SQLite, Vue 3, Swagger и сценарии Postman. |
-| 07 | [Табель](Табель/) | Самостоятельная версия итогового веб-приложения с обновлённым интерфейсом и комплектом документов ЕСПД. |
+| 07 | [Табель](https://github.com/Boba-26/Norbit-Tabel) | Самостоятельная версия итогового веб-приложения с обновлённым интерфейсом и комплектом документов ЕСПД. |
