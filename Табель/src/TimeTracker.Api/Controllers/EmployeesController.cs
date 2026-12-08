@@ -12,7 +12,8 @@ namespace TimeTracker.Api.Controllers;
 /// <summary>Регистрация сотрудников.</summary>
 [ApiController, Route("api/v1/employees")]
 [Produces("application/json")]
-public sealed class EmployeesController(TrackerDb db, IPasswordHasher<Employee> hasher) : ControllerBase
+public sealed class EmployeesController(TrackerDb db, IPasswordHasher<Employee> hasher,
+    IHostEnvironment environment, IConfiguration configuration) : ControllerBase
 {
     /// <summary>Зарегистрировать сотрудника с уникальным логином.</summary>
     /// <response code="409">Логин уже занят.</response>
@@ -44,11 +45,19 @@ public sealed class EmployeesController(TrackerDb db, IPasswordHasher<Employee> 
     }
 
     /// <summary>Получить список сотрудников для назначения задач и управления правами.</summary>
+    /// <remarks>В локальном учебном режиме включает заданные пароли демонстрационных сотрудников.</remarks>
     [HttpGet, Authorize(Roles = EmployeeRoles.Administrators)]
     [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
     [ProducesResponseType(403)]
-    public async Task<EmployeeView[]> List(CancellationToken ct) =>
-        await db.Employees.AsNoTracking().OrderBy(item => item.Name).Select(EmployeeView.Select).ToArrayAsync(ct);
+    public async Task<EmployeeDirectoryItem[]> List(CancellationToken ct)
+    {
+        var showDemoPasswords = EmployeeSession.IsLocalDemo(HttpContext, environment, configuration);
+        return await db.Employees.AsNoTracking().OrderBy(item => item.Name)
+            .Select(item => new EmployeeDirectoryItem(item.Id, item.Login, item.Name, item.Role,
+                showDemoPasswords && item.IsDemo && (item.Login == "anna" || item.Login == "ivan" || item.Login == "maria")
+                    ? DatabaseBootstrap.DemoEmployeePassword : null))
+            .ToArrayAsync(ct);
+    }
 
     /// <summary>Выдать права администратора. Отозвать их может главный администратор.</summary>
     /// <response code="409">Роль главного администратора защищена.</response>

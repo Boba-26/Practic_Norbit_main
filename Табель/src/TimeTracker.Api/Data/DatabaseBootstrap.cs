@@ -7,6 +7,8 @@ namespace TimeTracker.Api.Data;
 internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> hasher,
     IHostEnvironment environment, IConfiguration configuration)
 {
+    internal const string DemoEmployeePassword = "Tabel-demo-2026!";
+
     internal async Task InitializeAsync()
     {
         await db.Database.MigrateAsync();
@@ -47,10 +49,9 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
 
     private async Task SeedDemoAsync(Employee owner)
     {
-        const string staffPassword = "Tabel-demo-2026!";
-        var anna = AddEmployee("anna", "Анна Волкова", staffPassword, EmployeeRoles.Employee, true);
-        var ivan = AddEmployee("ivan", "Иван Кузнецов", staffPassword, EmployeeRoles.Employee, true);
-        var maria = AddEmployee("maria", "Мария Соколова", staffPassword, EmployeeRoles.Employee, true);
+        var anna = AddEmployee("anna", "Анна Волкова", DemoEmployeePassword, EmployeeRoles.Employee, true);
+        var ivan = AddEmployee("ivan", "Иван Кузнецов", DemoEmployeePassword, EmployeeRoles.Employee, true);
+        var maria = AddEmployee("maria", "Мария Соколова", DemoEmployeePassword, EmployeeRoles.Employee, true);
 
         var portal = new Project { Code = "PORTAL", Name = "Портал сотрудников", IsActive = true };
         var support = new Project { Code = "HELP", Name = "Служба поддержки", IsActive = true };

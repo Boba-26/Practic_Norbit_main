@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Linq.Expressions;
+using System.Text.Json.Serialization;
 using TimeTracker.Api.Data;
 
 namespace TimeTracker.Api;
@@ -42,12 +43,13 @@ public sealed record SignInInput(
 
 public sealed record EmployeeView(int Id, string Login, string Name, string Role)
 {
-    public static readonly Expression<Func<Employee, EmployeeView>> Select =
-        employee => new(employee.Id, employee.Login, employee.Name, employee.Role);
-
     public static EmployeeView From(Employee employee) =>
         new(employee.Id, employee.Login, employee.Name, employee.Role);
 }
+/// <summary>Строка справочника с известным заранее паролем учебного аккаунта, если он доступен.</summary>
+public sealed record EmployeeDirectoryItem(int Id, string Login, string Name, string Role,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DemoPassword);
+
 public sealed record ProjectView(int Id, string Name, string Code, bool IsActive)
 {
     public static readonly Expression<Func<Project, ProjectView>> Select =

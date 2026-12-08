@@ -43,10 +43,13 @@ internal sealed class EmployeeSession(TrackerDb db, IHostEnvironment environment
     }
 
     internal bool CanSignIn(Employee employee, HttpContext context) => !employee.IsDemo ||
-        (environment.IsDevelopment() && configuration.GetValue<bool>("Demo:Enabled")
+        IsLocalDemo(context, environment, configuration);
+
+    internal static bool IsLocalDemo(HttpContext context, IHostEnvironment environment, IConfiguration configuration) =>
+        environment.IsDevelopment() && configuration.GetValue<bool>("Demo:Enabled")
             && IsLoopback(context.Connection.RemoteIpAddress)
             && (string.Equals(context.Request.Host.Host, "localhost", StringComparison.OrdinalIgnoreCase)
-                || IPAddress.TryParse(context.Request.Host.Host.Trim('[', ']'), out var host) && IsLoopback(host)));
+                || IPAddress.TryParse(context.Request.Host.Host.Trim('[', ']'), out var host) && IsLoopback(host));
 
     internal static int GetEmployeeId(ClaimsPrincipal? user) =>
         int.TryParse(user?.FindFirstValue(ClaimTypes.NameIdentifier), NumberStyles.None,

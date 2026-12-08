@@ -37,7 +37,16 @@ var ownerProfile = await Send(owner, "POST", "sessions", 200, new { login = "adm
 Check(ownerProfile.GetProperty("role").GetString() == "owner", "Главный администратор создан");
 await Send(owner, "PUT", $"employees/{Id(ownerProfile)}/administrator", 409, revoke);
 await Send(owner, "PUT", firstRole, 200, grant);
-await Send(first, "GET", "employees", 200);
+var directory = await Send(first, "GET", "employees", 200);
+foreach (var person in directory.EnumerateArray())
+{
+    Check(!person.TryGetProperty("passwordHash", out _), "Хеши паролей отсутствуют в справочнике");
+    if (person.TryGetProperty("demoPassword", out var demoPassword))
+    {
+        Check(person.GetProperty("login").GetString() is "anna" or "ivan" or "maria"
+            && demoPassword.GetString() == "Tabel-demo-2026!", "В справочнике только известные пароли демоаккаунтов");
+    }
+}
 await Send(first, "PUT", secondRole, 200, grant);
 await Send(second, "GET", "employees", 200);
 await Send(second, "PUT", firstRole, 403, revoke);

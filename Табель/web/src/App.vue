@@ -23,6 +23,7 @@ const page = ref(1)
 const projects = ref([])
 const tasks = ref([])
 const employees = ref([])
+const showDemoPasswords = computed(() => employees.value.some(person => person.demoPassword))
 const taskFilter = ref('active')
 const journal = ref(null)
 const week = ref(null)
@@ -474,10 +475,11 @@ async function save() {
           <div class="card-heading"><h2>Права доступа</h2><span>{{ employees.length }}</span></div>
           <div class="table-wrap" role="region" aria-label="Список сотрудников" tabindex="0">
             <table>
-              <thead><tr><th>Сотрудник</th><th>Логин</th><th>Роль</th><th>Действия</th></tr></thead>
+              <thead><tr><th>Сотрудник</th><th>Логин</th><th v-if="showDemoPasswords">Демо-пароль</th><th>Роль</th><th>Действия</th></tr></thead>
               <tbody>
                 <tr v-for="person in employees" :key="person.id">
                   <td><strong>{{ person.name }}</strong></td><td>{{ person.login }}</td>
+                  <td v-if="showDemoPasswords"><code v-if="person.demoPassword">{{ person.demoPassword }}</code><span v-else>—</span></td>
                   <td><span class="badge" :class="person.role === 'employee' ? 'inactive' : 'met'">{{ roleLabels[person.role] }}</span></td>
                   <td class="row-actions">
                     <span v-if="person.role === 'owner'" class="hint">Роль защищена</span>
