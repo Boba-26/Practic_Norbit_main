@@ -1,0 +1,37 @@
+name: Time Tracker
+on:
+  push:
+    paths: ['tasks/TimeTracker/**', '.github/workflows/timetracker.yml']
+  pull_request:
+    paths: ['tasks/TimeTracker/**', '.github/workflows/timetracker.yml']
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tasks/TimeTracker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tasks/TimeTracker/web/package-lock.json
+      - run: npm ci --prefix web
+      - run: npm run build --prefix web
+      - run: dotnet build src/TimeTracker.Api --configuration Release
+      - name: Run HTTP acceptance checks
+        env:
+          ConnectionStrings__TimeTracker: Data Source=timetracker-test.db;Foreign Keys=True
+        run: |
+          dotnet run --project src/TimeTracker.Api --configuration Release --no-build > api.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl -fsS http://localhost:5180/health; then break; fi
+            sleep 1
+          done
+          dotnet run --project tests/TimeTracker.Acceptance --configuration Release || (cat api.log; exit 1)

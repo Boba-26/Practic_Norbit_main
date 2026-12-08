@@ -11,3 +11,4 @@
 | 03 | [Работа с реляционной БД](tasks/SQL/) | База интернет-магазина на SQL Server, запросы и перенос базы через SSMS. |
 | 04 | [CRUD через ADO.NET и Entity Framework Core](tasks/SQL/CRUD.md) | Консольная утилита для каталога `NorbitStore` с двумя реализациями доступа к данным. |
 | 05 | [HTTP-запросы в Postman](tasks/HTTP/) | Курсы Банка России, создание и получение списка сотрудников, скриншоты запросов и ответов. |
+| 06 | [Итоговое задание — учёт рабочего времени](tasks/TimeTracker/) | ASP.NET Core Web API, EF Core, SQLite, Vue 3, Swagger и сценарии Postman. |
