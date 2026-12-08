@@ -14,7 +14,7 @@ public sealed class ProjectsController(TrackerDb db) : ControllerBase
     /// <summary>Получить список проектов.</summary>
     [HttpGet]
     public async Task<ProjectView[]> List(CancellationToken ct) =>
-        await db.Projects.AsNoTracking().OrderBy(entity => entity.Code).ThenBy(entity => entity.Id)
+        await CatalogProjects.AsNoTracking().OrderBy(entity => entity.Code).ThenBy(entity => entity.Id)
             .Select(ProjectView.Select).ToArrayAsync(ct);
 
     /// <summary>Получить карточку проекта.</summary>
@@ -60,7 +60,8 @@ public sealed class ProjectsController(TrackerDb db) : ControllerBase
     [ProducesResponseType(409)]
     public async Task<ActionResult<ProjectView>> Update(int id, ProjectInput input, CancellationToken ct)
     {
-        var entity = await db.Projects.FindAsync([id], ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var entity = await CatalogProjects.SingleOrDefaultAsync(project => project.Id == id, ct);
         if (entity is null)
         {
             return NotFound();
@@ -74,45 +75,37 @@ public sealed class ProjectsController(TrackerDb db) : ControllerBase
             return Problem(statusCode: 409, title: "Проект с таким кодом уже существует.");
         }
 
-        return (await FindView(id, ct))!;
+        var result = (await FindView(id, ct))!;
+        await transaction.CommitAsync(ct);
+        return result;
     }
 
-    /// <summary>Удалить запись справочника без связанных записей.</summary>
-    /// <response code="409">Проект используется в задачах. Удалите или перенесите связанные задачи.</response>
+    /// <summary>Удалить проект и его задачи из справочников, сохранив проводки.</summary>
     [HttpDelete("{id:int}")]
     [Authorize(Roles = EmployeeRoles.Administrators)]
     [ProducesResponseType(403)]
     [ProducesResponseType(204)]
     [ProducesResponseType(404)]
-    [ProducesResponseType(409)]
     public async Task<IActionResult> Delete(int id, CancellationToken ct)
     {
-        var entity = await db.Projects.FindAsync([id], ct);
-        if (entity is null)
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var count = await CatalogProjects.Where(project => project.Id == id).ExecuteUpdateAsync(setters => setters
+            .SetProperty(project => project.IsDeleted, true).SetProperty(project => project.IsActive, false), ct);
+        if (count == 0)
         {
             return NotFound();
         }
 
-        if (await db.Tasks.AnyAsync(task => task.ProjectId == id, ct))
-        {
-            return Problem(statusCode: 409, title: "Проект используется в задачах. Удалите или перенесите связанные задачи.");
-        }
-
-        db.Projects.Remove(entity);
-        try
-        {
-            await db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteErrorCode: 19 })
-        {
-            return Problem(statusCode: 409, title: "Проект используется в задачах. Удалите или перенесите связанные задачи.");
-        }
-
+        await db.Tasks.Where(task => task.ProjectId == id && !task.IsDeleted).ExecuteUpdateAsync(setters => setters
+            .SetProperty(task => task.IsDeleted, true).SetProperty(task => task.IsActive, false), ct);
+        await transaction.CommitAsync(ct);
         return NoContent();
     }
 
+    private IQueryable<Project> CatalogProjects => db.Projects.Where(project => !project.IsDeleted);
+
     private Task<ProjectView?> FindView(int id, CancellationToken ct) =>
-        db.Projects.AsNoTracking().Where(entity => entity.Id == id).Select(ProjectView.Select).SingleOrDefaultAsync(ct);
+        CatalogProjects.AsNoTracking().Where(entity => entity.Id == id).Select(ProjectView.Select).SingleOrDefaultAsync(ct);
 
     private async Task<bool> Save(CancellationToken ct)
     {

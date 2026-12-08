@@ -100,7 +100,6 @@ var taskCard = await Send(first, "GET", taskPath, 200);
 Check(taskCard.GetProperty("projectId").GetInt32() == project, "Задача связана с выбранным проектом");
 var tasks = await Send(first, "GET", "tasks", 200);
 Check(tasks.EnumerateArray().Any(item => Id(item) == alternate), "Созданная задача присутствует в списке");
-await Send(first, "DELETE", projectPath, 409);
 
 await Summary(first, 0, "below");
 foreach (var hours in new[] { -1m, 0m, 24.01m })
@@ -134,7 +133,13 @@ await Send(first, "POST", "time-entries", 409, Entry(task, 1, otherDay));
 await Send(first, "PUT", entryPath, 409, Entry(alternate, 3.25m));
 await Send(first, "PUT", $"time-entries/{secondProjectEntry}", 409, Entry(task, 16));
 await Send(first, "PUT", entryPath, 200, Entry(task, 3, otherDay));
-await Send(first, "DELETE", taskPath, 409);
+await Send(first, "DELETE", taskPath, 204);
+await Send(first, "GET", taskPath, 404);
+await Send(first, "DELETE", taskPath, 404);
+await Send(first, "PUT", taskPath, 404, Task("Интеграция"));
+var deletedTaskEntry = await Send(first, "GET", entryPath, 200);
+Check(deletedTaskEntry.GetProperty("taskIsDeleted").GetBoolean() &&
+    deletedTaskEntry.GetProperty("taskName").GetString() == "Интеграция", "Удалённая задача видна в старой проводке");
 await Summary(first, 20.75m, "above");
 var updatedWeek = await Week(first, weekStart, weekStart, weekEnd);
 CheckStatus(updatedWeek[1], 20.75m, "above");
@@ -264,6 +269,9 @@ CheckStatus(dateActivity, 24, "above");
 await Send(first, "GET", secondCredentials, 200);
 await Send(second, "GET", "sessions/current", 200);
 await Send(first, "DELETE", $"employees/{secondId}", 204);
+var freedTask = await Send(first, "GET", $"tasks/{secondTask}", 200);
+Check(freedTask.GetProperty("assignedEmployeeId").ValueKind == JsonValueKind.Null &&
+    freedTask.GetProperty("workflowState").GetString() == "open", "Активная задача удалённого сотрудника снова свободна");
 await Send(first, "GET", secondCredentials, 404);
 var activeDirectory = await Send(first, "GET", "employees", 200);
 Check(!activeDirectory.EnumerateArray().Any(person => Id(person) == secondId), "Удалённый сотрудник отсутствует в списке");
@@ -272,6 +280,10 @@ await Send(second, "POST", "sessions", 401, new { login = "b" + key, password = 
 var inactiveActivity = await Send(first, "GET", $"employees/{secondId}/activity?date={day}", 200);
 Check(inactiveActivity.GetProperty("totalHours").GetDecimal() == activity.GetProperty("totalHours").GetDecimal(),
     "Отключение аккаунта сохраняет статистику");
+var recreated = await Send(owner, "POST", "employees", 201, new { login = "b" + key, password = "Local-recreated-2026!" });
+Check(Id(recreated) != secondId, "Повторный логин получает новый аккаунт");
+await Send(second, "POST", "sessions", 200, new { login = "b" + key, password = "Local-recreated-2026!" });
+await Summary(second, 0, "below");
 
 const string attachmentDay = "2026-07-12";
 using (var multipart = new MultipartFormDataContent())
@@ -321,6 +333,17 @@ using (var multipart = new MultipartFormDataContent())
         "При смене исполнителя проводка остаётся в личном журнале автора на архивной задаче");
     await Send(first, "GET", listPath, 200);
     await Send(owner, "GET", listPath, 404);
+    await Send(owner, "DELETE", $"projects/{otherProject}", 204);
+    await Send(first, "GET", $"projects/{otherProject}", 404);
+    await Send(first, "GET", $"tasks/{alternate}", 404);
+    await Send(first, "POST", "tasks", 404, new { name = "Призрак", projectId = otherProject, isActive = true });
+    var beforeRemoval = await Send(first, "GET", $"time-entries/{Id(fileEntry)}", 200);
+    Check(beforeRemoval.GetProperty("taskIsDeleted").GetBoolean() &&
+        beforeRemoval.GetProperty("projectCode").GetString() == ("Y" + key).ToUpperInvariant(), "Данные проекта остались в проводке");
+    await Send(first, "GET", listPath, 200);
+    var replacementProject = await Send(first, "POST", "projects", 201, new
+        { name = "Новый проект с тем же кодом", code = "Y" + key, isActive = true });
+    Check(Id(replacementProject) != otherProject, "Повторный код проекта получает новый идентификатор");
     await Send(first, "DELETE", $"time-entries/{Id(fileEntry)}", 204);
     await Send(first, "GET", downloadPath, 404);
 }

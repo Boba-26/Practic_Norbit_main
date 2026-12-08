@@ -745,14 +745,14 @@
       }
     },
     {
-      "name": "24 · Защитить связанную задачу от удаления",
+      "name": "24 · Удалить задачу с проводками",
       "event": [
         {
           "listen": "test",
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));"
+              "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));"
             ]
           }
         }
@@ -764,14 +764,14 @@
       }
     },
     {
-      "name": "25 · Защитить связанный проект от удаления",
+      "name": "25 · Удалить проект с задачами",
       "event": [
         {
           "listen": "test",
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));"
+              "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));"
             ]
           }
         }

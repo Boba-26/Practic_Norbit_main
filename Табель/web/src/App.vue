@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from './api'
 import { shiftCalendarDate } from './calendar'
 import WeekLedger from './WeekLedger.vue'
@@ -52,6 +52,9 @@ const formError = ref('')
 const form = ref({})
 let journalRequest = 0
 let weekRequest = 0
+let taskRequest = 0
+let taskRefreshTimer
+let refreshingTasks = false
 
 const tabs = [
   { id: 'journal', name: 'Журнал', icon: '◷' },
@@ -65,7 +68,8 @@ const navigation = computed(() => isAdministrator.value
 const roleLabels = { owner: 'Главный администратор', administrator: 'Администратор', employee: 'Сотрудник' }
 const isFreeTask = task => task.isActive && task.workflowState === 'open' && task.assignedEmployeeId == null
 const visibleTasks = computed(() => tasks.value.filter(task => {
-  if (taskFilter.value === 'mine') return task.isActive && task.assignedEmployeeId === employee.value?.id
+  if (taskFilter.value === 'mine') return task.assignedEmployeeId === employee.value?.id &&
+    (task.isActive || task.workflowState === 'accepted')
   if (taskFilter.value === 'feedback') return task.assignedEmployeeId === employee.value?.id && Boolean(task.reviewNote)
   if (taskFilter.value === 'free') return isFreeTask(task)
   if (taskFilter.value === 'submitted') return task.isActive && task.workflowState === 'submitted'
@@ -169,6 +173,7 @@ function handleError(failure, target = error) {
 function clearSession() {
   ++journalRequest
   ++weekRequest
+  ++taskRequest
   employee.value = null
   journal.value = null
   week.value = null
@@ -199,13 +204,29 @@ async function loadCatalogs() {
       if (taskFilter.value === 'submitted') taskFilter.value = 'active'
     }
   }
+  const taskLoad = ++taskRequest
   const [projectList, taskList, employeeList] = await Promise.all([
     api('projects'), api('tasks'), isAdministrator.value ? api('employees') : [],
   ])
   if (employee.value !== session) return
   projects.value = projectList
-  tasks.value = taskList
+  if (taskLoad === taskRequest) tasks.value = taskList
   employees.value = employeeList
+}
+
+async function updateTaskStatus() {
+  const session = employee.value
+  if (!session || tab.value !== 'tasks' || document.hidden || refreshingTasks || busy.value) return
+  refreshingTasks = true
+  const request = ++taskRequest
+  try {
+    const result = await api('tasks')
+    if (employee.value === session && request === taskRequest) tasks.value = result
+  } catch (failure) {
+    if (employee.value === session && failure.status === 401) handleError(failure)
+  } finally {
+    refreshingTasks = false
+  }
 }
 
 async function performAction(path, text, body) {
@@ -328,6 +349,7 @@ function openTab(nextTab) {
   tab.value = nextTab
   error.value = ''
   message.value = ''
+  if (nextTab === 'tasks') updateTaskStatus()
 }
 
 watch([filter, selectedDay, selectedMonth], () => {
@@ -338,8 +360,11 @@ watch([filter, selectedDay, selectedMonth], () => {
 })
 
 onMounted(async () => {
+  taskRefreshTimer = window.setInterval(updateTaskStatus, 8000)
+  document.addEventListener('visibilitychange', updateTaskStatus)
   try {
     employee.value = await api('sessions/current')
+    taskFilter.value = isAdministrator.value ? 'active' : 'mine'
     await refresh()
   } catch (failure) {
     if (failure.status !== 401) handleError(failure)
@@ -348,12 +373,18 @@ onMounted(async () => {
   }
 })
 
+onUnmounted(() => {
+  window.clearInterval(taskRefreshTimer)
+  document.removeEventListener('visibilitychange', updateTaskStatus)
+})
+
 async function authenticate() {
   busy.value = true
   error.value = ''
   try {
     const { login, password } = credentials.value
     employee.value = await api('sessions', 'POST', { login, password })
+    taskFilter.value = isAdministrator.value ? 'active' : 'mine'
     credentials.value.password = ''
     await refresh()
   } catch (failure) {
@@ -644,8 +675,8 @@ async function save() {
                   <tr v-for="item in rows" :key="item.id" role="row">
                     <td class="entry-date nowrap" role="cell"><time :datetime="item.date">{{ displayRowDate(item.date) }}</time></td>
                     <td class="entry-task" role="cell">
-                      <small><span v-if="projectsById.get(item.projectId)?.code" class="project-key">{{ projectsById.get(item.projectId).code }}</span>{{ item.projectName }}</small>
-                      <strong>{{ item.taskName }}</strong>
+                      <small><span class="project-key">{{ item.projectCode }}</span>{{ item.projectName }}</small>
+                      <strong>{{ item.taskName }}</strong><small v-if="item.taskIsDeleted">Задача удалена</small>
                     </td>
                     <td class="description" role="cell">{{ item.description }}</td><td class="hours" role="cell">{{ formatHours(item.hours) }} ч</td>
                     <td class="entry-actions" role="cell"><div class="row-actions">
@@ -796,7 +827,13 @@ async function save() {
         <EmployeeActivity v-else-if="activity" :activity="activity" />
       </template>
       <p v-else-if="modal.removing && modal.kind === 'employee'">
-        Убрать сотрудника «{{ modal.item.name }}» из списка? Вход будет закрыт, а списанные часы останутся в истории.
+        Удалить сотрудника «{{ modal.item.name }}»? Его сеансы завершатся, активные задачи станут свободными, а проводки останутся в истории.
+      </p>
+      <p v-else-if="modal.removing && modal.kind === 'project'">
+        Удалить проект «{{ modal.item.name }}» и все его задачи из справочников? Проводки, часы и вложения сохранятся.
+      </p>
+      <p v-else-if="modal.removing && modal.kind === 'task'">
+        Удалить задачу «{{ modal.item.name }}» из списка? Проводки по ней и вложения сохранятся.
       </p>
       <p v-else-if="modal.removing">Удалить «{{ modal.item.name ?? modal.item.description }}»?</p>
       <template v-else-if="modal.kind === 'employee'">
@@ -866,7 +903,9 @@ async function save() {
             </optgroup>
           </select>
         </label>
-        <p v-if="modal.item?.taskIsActive === false" class="hint">Задача неактивна. В этой проводке её нельзя заменить.</p>
+        <p v-if="modal.item?.taskIsActive === false" class="hint">
+          {{ modal.item.taskIsDeleted ? 'Задача удалена.' : 'Задача неактивна.' }} В этой проводке её нельзя заменить.
+        </p>
         <p v-else-if="!activeTasks.length" class="hint">Возьмите задачу в разделе «Задачи → Свободные».</p>
         <p v-else-if="!matchingEntryTasks.length" class="hint" role="status">По этому запросу задач нет.</p>
         <div class="form-grid">

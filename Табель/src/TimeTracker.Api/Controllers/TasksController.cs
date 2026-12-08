@@ -17,7 +17,7 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
     /// <summary>Получить список задач.</summary>
     [HttpGet]
     public async Task<TaskView[]> List(CancellationToken ct) =>
-        await db.Tasks.AsNoTracking().OrderBy(entity => entity.Name).ThenBy(entity => entity.Id)
+        await CatalogTasks.AsNoTracking().OrderBy(entity => entity.Name).ThenBy(entity => entity.Id)
             .Select(TaskView.ForViewer(ReviewViewerId())).ToArrayAsync(ct);
 
     /// <summary>Получить карточку задачи.</summary>
@@ -42,7 +42,8 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
     [ProducesResponseType(409)]
     public async Task<ActionResult<TaskView>> Create(TaskInput input, CancellationToken ct)
     {
-        if (!await db.Projects.AnyAsync(project => project.Id == input.ProjectId, ct))
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        if (!await db.Projects.AnyAsync(project => project.Id == input.ProjectId && !project.IsDeleted, ct))
         {
             return Problem(statusCode: 404, title: "Проект не найден.");
         }
@@ -63,7 +64,9 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
             return Problem(statusCode: 409, title: "Выбранный проект был удалён.");
         }
 
-        return CreatedAtAction(nameof(Get), new { id = entity.Id }, await FindView(entity.Id, ct));
+        var result = await FindView(entity.Id, ct);
+        await transaction.CommitAsync(ct);
+        return CreatedAtAction(nameof(Get), new { id = entity.Id }, result);
     }
 
     /// <summary>Изменить карточку задачи.</summary>
@@ -79,13 +82,13 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
     public async Task<ActionResult<TaskView>> Update(int id, TaskInput input, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var entity = await db.Tasks.FindAsync([id], ct);
+        var entity = await FindCatalogTask(id, ct);
         if (entity is null)
         {
             return NotFound();
         }
 
-        if (!await db.Projects.AnyAsync(project => project.Id == input.ProjectId, ct))
+        if (!await db.Projects.AnyAsync(project => project.Id == input.ProjectId && !project.IsDeleted, ct))
         {
             return Problem(statusCode: 404, title: "Проект не найден.");
         }
@@ -130,7 +133,7 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
     public async Task<ActionResult<TaskView>> Assign(int id, TaskAssignmentInput input, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var task = await db.Tasks.FindAsync([id], ct);
+        var task = await FindCatalogTask(id, ct);
         if (task is null || !await AssigneeIsAvailable(input.AssignedEmployeeId, ct))
         {
             return Problem(statusCode: 404, title: "Задача или исполнитель не найдены.");
@@ -160,7 +163,7 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
     public async Task<ActionResult<TaskView>> Claim(int id, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var task = await db.Tasks.FindAsync([id], ct);
+        var task = await FindCatalogTask(id, ct);
         if (task is null)
         {
             return NotFound();
@@ -187,7 +190,7 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
     public async Task<ActionResult<TaskView>> Submit(int id, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var task = await db.Tasks.FindAsync([id], ct);
+        var task = await FindCatalogTask(id, ct);
         if (task is null)
         {
             return NotFound();
@@ -232,7 +235,7 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
     private async Task<ActionResult<TaskView>> Review(int id, bool accepted, string? note, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var task = await db.Tasks.FindAsync([id], ct);
+        var task = await FindCatalogTask(id, ct);
         if (task is null)
         {
             return NotFound();
@@ -253,42 +256,26 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
         return result;
     }
 
-    /// <summary>Удалить запись справочника без связанных записей.</summary>
-    /// <response code="409">Задача используется в проводках. Её можно сделать неактивной.</response>
+    /// <summary>Удалить задачу из справочника, сохранив её в существующих проводках.</summary>
     [HttpDelete("{id:int}")]
     [Authorize(Roles = EmployeeRoles.Administrators)]
     [ProducesResponseType(403)]
     [ProducesResponseType(204)]
     [ProducesResponseType(404)]
-    [ProducesResponseType(409)]
     public async Task<IActionResult> Delete(int id, CancellationToken ct)
     {
-        var entity = await db.Tasks.FindAsync([id], ct);
-        if (entity is null)
-        {
-            return NotFound();
-        }
-
-        if (await db.TimeEntries.AnyAsync(entry => entry.TaskId == id, ct))
-        {
-            return Problem(statusCode: 409, title: "Задача используется в проводках. Её можно сделать неактивной.");
-        }
-
-        db.Tasks.Remove(entity);
-        try
-        {
-            await db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is SqliteException { SqliteErrorCode: 19 })
-        {
-            return Problem(statusCode: 409, title: "Задача используется в проводках. Её можно сделать неактивной.");
-        }
-
-        return NoContent();
+        var count = await CatalogTasks.Where(task => task.Id == id).ExecuteUpdateAsync(setters => setters
+            .SetProperty(task => task.IsDeleted, true).SetProperty(task => task.IsActive, false), ct);
+        return count == 0 ? NotFound() : NoContent();
     }
 
+    private IQueryable<WorkTask> CatalogTasks => db.Tasks.Where(task => !task.IsDeleted);
+
+    private Task<WorkTask?> FindCatalogTask(int id, CancellationToken ct) =>
+        CatalogTasks.SingleOrDefaultAsync(task => task.Id == id, ct);
+
     private Task<TaskView?> FindView(int id, CancellationToken ct) =>
-        db.Tasks.AsNoTracking().Where(entity => entity.Id == id).Select(TaskView.ForViewer(ReviewViewerId()))
+        CatalogTasks.AsNoTracking().Where(entity => entity.Id == id).Select(TaskView.ForViewer(ReviewViewerId()))
             .SingleOrDefaultAsync(ct);
 
     private int? ReviewViewerId() =>
@@ -300,13 +287,7 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
         if (task.AssignedEmployeeId is not { } previousId) return;
         var entries = await db.TimeEntries.Where(entry => entry.TaskId == task.Id && entry.EmployeeId == previousId)
             .ToListAsync(ct);
-        if (entries.Count == 0) return;
-
-        var archive = new WorkTask
-        {
-            Name = task.Name, ProjectId = task.ProjectId, IsActive = false, AssignedEmployeeId = previousId,
-        };
-        foreach (var entry in entries) entry.Task = archive;
+        TaskHistory.Archive(task, previousId, entries);
     }
 
     private Task<bool> AssigneeIsAvailable(int? id, CancellationToken ct) =>

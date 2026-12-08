@@ -12,8 +12,8 @@ public sealed class TrackerDb(DbContextOptions<TrackerDb> options) : DbContext(o
 
     protected override void OnModelCreating(ModelBuilder model)
     {
-        model.Entity<Project>().HasIndex(project => project.Code).IsUnique();
-        model.Entity<Employee>().HasIndex(employee => employee.Login).IsUnique();
+        model.Entity<Project>().HasIndex(project => project.Code).IsUnique().HasFilter("IsDeleted = 0");
+        model.Entity<Employee>().HasIndex(employee => employee.Login).IsUnique().HasFilter("IsEnabled = 1");
         model.Entity<WorkTask>().HasOne(task => task.Project).WithMany()
             .HasForeignKey(task => task.ProjectId).OnDelete(DeleteBehavior.Restrict);
         model.Entity<WorkTask>().HasOne(task => task.AssignedEmployee).WithMany()
@@ -37,6 +37,7 @@ public sealed class Project
     public required string Name { get; set; }
     public required string Code { get; set; }
     public bool IsActive { get; set; }
+    public bool IsDeleted { get; set; }
 }
 
 public sealed class WorkTask
@@ -46,6 +47,7 @@ public sealed class WorkTask
     public int ProjectId { get; set; }
     public Project Project { get; set; } = null!;
     public bool IsActive { get; set; }
+    public bool IsDeleted { get; set; }
     public int? AssignedEmployeeId { get; set; }
     public Employee? AssignedEmployee { get; set; }
     public string WorkflowState { get; set; } = TaskStates.Open;

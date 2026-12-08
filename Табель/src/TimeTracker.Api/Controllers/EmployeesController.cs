@@ -108,7 +108,7 @@ public sealed class EmployeesController(TrackerDb db, IPasswordHasher<Employee> 
         return EmployeeView.From(target);
     }
 
-    /// <summary>Отозвать доступ и сессии сотрудника, сохранив его записи.</summary>
+    /// <summary>Удалить сотрудника из справочника и освободить его активные задачи, сохранив проводки.</summary>
     /// <response code="409">Собственный аккаунт и аккаунт владельца защищены.</response>
     [HttpDelete("{id:int}")]
     [ProducesResponseType(204)]
@@ -143,6 +143,18 @@ public sealed class EmployeesController(TrackerDb db, IPasswordHasher<Employee> 
             target.IsEnabled = false;
             target.SessionKey = Guid.NewGuid().ToString("N");
             target.ProtectedPassword = null;
+            target.PasswordHash = "";
+            var active = db.Tasks.Where(task => task.AssignedEmployeeId == id && task.IsActive && !task.IsDeleted);
+            var entries = await db.TimeEntries.Where(entry => entry.EmployeeId == id &&
+                active.Select(task => task.Id).Contains(entry.TaskId)).ToListAsync(ct);
+            var byTask = entries.ToLookup(entry => entry.TaskId);
+            foreach (var task in await active.ToListAsync(ct))
+            {
+                TaskHistory.Archive(task, id, byTask[task.Id].ToArray());
+                task.AssignedEmployeeId = null;
+                task.WorkflowState = TaskStates.Open;
+                task.ReviewNote = null;
+            }
             await db.SaveChangesAsync(ct);
         }
         await transaction.CommitAsync(ct);

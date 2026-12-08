@@ -74,12 +74,13 @@ public sealed record TaskView(int Id, string Name, int ProjectId, string Project
 }
 
 public sealed record EntryView(int Id, DateOnly Date, decimal Hours, string Description,
-    int TaskId, string TaskName, bool TaskIsActive, int ProjectId, string ProjectName, int AttachmentCount)
+    int TaskId, string TaskName, bool TaskIsActive, int ProjectId, string ProjectName, int AttachmentCount,
+    string ProjectCode, bool TaskIsDeleted)
 {
     public static readonly Expression<Func<TimeEntry, EntryView>> Select = entry => new(
         entry.Id, entry.Date, entry.Hours, entry.Description,
         entry.TaskId, entry.Task.Name, entry.Task.IsActive, entry.Task.ProjectId, entry.Task.Project.Name,
-        entry.Attachments.Count);
+        entry.Attachments.Count, entry.Task.Project.Code, entry.Task.IsDeleted);
 }
 
 public sealed record EntryAttachmentView(int Id, string Name, int Size);

@@ -24,7 +24,7 @@ public sealed class SessionsController(TrackerDb db, IPasswordHasher<Employee> h
     public async Task<ActionResult<EmployeeView>> Create(SignInInput input, CancellationToken ct)
     {
         var login = input.Login.ToLowerInvariant();
-        var employee = await db.Employees.SingleOrDefaultAsync(item => item.Login == login, ct);
+        var employee = await db.Employees.SingleOrDefaultAsync(item => item.Login == login && item.IsEnabled, ct);
         if (employee is null || !HttpContext.RequestServices.GetRequiredService<EmployeeSession>().CanSignIn(employee, HttpContext)
             || hasher.VerifyHashedPassword(employee, employee.PasswordHash, input.Password)
             == PasswordVerificationResult.Failed)
