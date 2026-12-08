@@ -32,22 +32,25 @@ public sealed record EntryInput(
     [Required, StringLength(500), SingleLine] string Description,
     [Range(1, int.MaxValue)] int TaskId);
 
-public sealed record RegisterInput(
+public sealed record CreateEmployeeInput(
     [Required, RegularExpression("[A-Za-z0-9][A-Za-z0-9_.-]{2,31}")] string Login,
-    [Required, StringLength(100), SingleLine] string Name,
     [Required, StringLength(128, MinimumLength = 10)] string Password);
+
+public sealed record ProfileInput(
+    [Required, StringLength(100), SingleLine] string Name,
+    [Required, RegularExpression("initials|star|moon|leaf|wave|mountain")] string Avatar);
 
 public sealed record SignInInput(
     [Required, StringLength(32)] string Login,
     [Required, StringLength(128)] string Password);
 
-public sealed record EmployeeView(int Id, string Login, string Name, string Role)
+public sealed record EmployeeView(int Id, string Login, string Name, string Role, string Avatar)
 {
     public static EmployeeView From(Employee employee) =>
-        new(employee.Id, employee.Login, employee.Name, employee.Role);
+        new(employee.Id, employee.Login, employee.Name, employee.Role, employee.Avatar);
 }
 /// <summary>Строка справочника с известным заранее паролем учебного аккаунта, если он доступен.</summary>
-public sealed record EmployeeDirectoryItem(int Id, string Login, string Name, string Role,
+public sealed record EmployeeDirectoryItem(int Id, string Login, string Name, string Role, string Avatar, bool IsEnabled,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DemoPassword);
 
 public sealed record ProjectView(int Id, string Name, string Code, bool IsActive)
@@ -76,6 +79,10 @@ public sealed record DaySummary(DateOnly Date, decimal Hours, decimal TargetHour
 
 /// <summary>Итоги семи календарных дней личного журнала, с понедельника по воскресенье.</summary>
 public sealed record WeekSummary(DateOnly Start, DateOnly End, IReadOnlyList<DaySummary> Days);
+
+/// <summary>Сводка дневных списаний без описаний отдельных проводок.</summary>
+public sealed record EmployeeActivity(DateOnly Start, DateOnly End, decimal TotalHours, int ActiveDays,
+    IReadOnlyList<DaySummary> Days);
 
 public sealed record EntryPage(IReadOnlyList<EntryView> Items, int Page, int PageSize,
     int TotalCount, decimal TotalHours, DaySummary? Day);

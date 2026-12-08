@@ -63,7 +63,41 @@
   ],
   "item": [
     {
-      "name": "01 · Регистрация сотрудника",
+      "name": "01 · Вход главного администратора",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Защищённая роль\", () => pm.expect(pm.response.json().role).to.eql(\"owner\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"login\": \"admin\",\n  \"password\": \"admin\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": "{{baseUrl}}/api/v1/sessions"
+      }
+    },
+    {
+      "name": "02 · Создать тестового сотрудника",
       "event": [
         {
           "listen": "prerequest",
@@ -97,7 +131,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"login\": \"{{login}}\",\n  \"name\": \"Тестовый сотрудник\",\n  \"password\": \"{{password}}\"\n}",
+          "raw": "{\"login\":\"{{login}}\",\"password\":\"{{password}}\"}",
           "options": {
             "raw": {
               "language": "json"
@@ -105,40 +139,6 @@
           }
         },
         "url": "{{baseUrl}}/api/v1/employees"
-      }
-    },
-    {
-      "name": "02 · Вход главного администратора",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
-              "pm.test(\"Защищённая роль\", () => pm.expect(pm.response.json().role).to.eql(\"owner\"));"
-            ]
-          }
-        }
-      ],
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"login\": \"admin\",\n  \"password\": \"admin\"\n}",
-          "options": {
-            "raw": {
-              "language": "json"
-            }
-          }
-        },
-        "url": "{{baseUrl}}/api/v1/sessions"
       }
     },
     {

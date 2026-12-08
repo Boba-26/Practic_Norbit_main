@@ -60,7 +60,30 @@ public sealed class TimeJournal(TrackerDb db)
         }
 
         var end = start.AddDays(weekLength - 1);
-        var totals = new BigInteger[weekLength];
+        var totals = await ReadDailyTotalsAsync(employeeId, start, end, ct);
+        return new WeekSummary(start, end, DescribeDays(start, totals));
+    }
+
+    internal async Task<EmployeeActivity?> ActivityAsync(int employeeId, DateOnly date, CancellationToken ct)
+    {
+        const int precedingDays = 11 * 7;
+        var monday = date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
+        if (monday.DayNumber < precedingDays || monday.DayNumber > DateOnly.MaxValue.DayNumber - 6)
+        {
+            return null;
+        }
+
+        var start = monday.AddDays(-precedingDays);
+        var end = monday.AddDays(6);
+        var totals = await ReadDailyTotalsAsync(employeeId, start, end, ct);
+        var total = totals.Aggregate(BigInteger.Zero, (sum, day) => sum + day);
+        return new EmployeeActivity(start, end, HourTotals.ToDecimal(total),
+            totals.Count(day => day > BigInteger.Zero), DescribeDays(start, totals));
+    }
+
+    private async Task<BigInteger[]> ReadDailyTotalsAsync(int employeeId, DateOnly start, DateOnly end, CancellationToken ct)
+    {
+        var totals = new BigInteger[end.DayNumber - start.DayNumber + 1];
         var rows = OwnEntries(employeeId).AsNoTracking()
             .Where(entry => entry.Date >= start && entry.Date <= end)
             .Select(entry => new { entry.Date, entry.Hours });
@@ -70,14 +93,11 @@ public sealed class TimeJournal(TrackerDb db)
             totals[row.Date.DayNumber - start.DayNumber] += HourTotals.ToUnits(row.Hours);
         }
 
-        var days = new DaySummary[weekLength];
-        for (var index = 0; index < weekLength; index++)
-        {
-            days[index] = Summarize(start.AddDays(index), totals[index]);
-        }
-
-        return new WeekSummary(start, end, days);
+        return totals;
     }
+
+    private static DaySummary[] DescribeDays(DateOnly start, BigInteger[] totals) =>
+        totals.Select((hours, index) => Summarize(start.AddDays(index), hours)).ToArray();
 
     internal Task<EntryView?> FindAsync(int employeeId, int id, CancellationToken ct) =>
         OwnEntries(employeeId).AsNoTracking().Where(entry => entry.Id == id)

@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { api } from './api'
 import { shiftCalendarDate } from './calendar'
 import WeekLedger from './WeekLedger.vue'
+import EmployeeActivity from './EmployeeActivity.vue'
 
 function calendarDate() {
   const local = new Date()
@@ -13,8 +14,7 @@ function calendarDate() {
 const today = calendarDate()
 const employee = ref(null)
 const booting = ref(true)
-const registering = ref(false)
-const credentials = ref({ name: '', login: '', password: '' })
+const credentials = ref({ login: '', password: '' })
 const tab = ref('journal')
 const filter = ref('day')
 const selectedDay = ref(today)
@@ -23,7 +23,12 @@ const page = ref(1)
 const projects = ref([])
 const tasks = ref([])
 const employees = ref([])
-const showDemoPasswords = computed(() => employees.value.some(person => person.demoPassword))
+const employeeFilter = ref('active')
+const activeEmployees = computed(() => employees.value.filter(person => person.isEnabled))
+const employeeRows = computed(() => employees.value.filter(person => person.isEnabled === (employeeFilter.value === 'active')))
+const showDemoPasswords = computed(() => employeeRows.value.some(person => person.demoPassword))
+const activity = ref(null)
+const activityLoading = ref(false)
 const taskFilter = ref('active')
 const journal = ref(null)
 const week = ref(null)
@@ -65,7 +70,25 @@ const kinds = {
   entry: { path: 'time-entries', title: 'Проводка', newTitle: 'Записать время' },
   project: { path: 'projects', title: 'Проект', newTitle: 'Добавить проект' },
   task: { path: 'tasks', title: 'Задача', newTitle: 'Добавить задачу' },
+  employee: { path: 'employees', newTitle: 'Добавить сотрудника' },
+  profile: { path: 'sessions/current/profile', newTitle: 'Мой профиль' },
 }
+const avatars = [
+  { id: 'initials', label: 'Инициалы', symbol: '' },
+  { id: 'star', label: 'Звезда', symbol: '✦' },
+  { id: 'moon', label: 'Луна', symbol: '☾' },
+  { id: 'leaf', label: 'Лист', symbol: '❋' },
+  { id: 'wave', label: 'Волна', symbol: '≋' },
+  { id: 'mountain', label: 'Горы', symbol: '◬' },
+]
+const modalTitle = computed(() => {
+  const current = modal.value
+  if (!current) return ''
+  if (current.kind === 'activity') return 'Активность · ' + current.item.name
+  if (current.removing) return current.kind === 'employee' ? 'Убрать сотрудника' : 'Подтвердите удаление'
+  if (current.repeating) return 'Повторить проводку'
+  return current.item ? 'Редактирование' : kinds[current.kind].newTitle
+})
 const dateForNewEntry = computed(() => filter.value === 'day' && selectedDay.value ? selectedDay.value : today)
 const decimalHours = /^(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/
 const projectsById = computed(() => new Map(projects.value.map(project => [project.id, project])))
@@ -77,8 +100,12 @@ const taskGroups = computed(() => projects.value.map(project => ({
 const periodSelected = computed(() => filter.value === 'all' ||
   Boolean(filter.value === 'day' ? selectedDay.value : selectedMonth.value))
 const day = computed(() => journal.value?.day)
-const avatar = computed(() => employee.value?.name.trim().split(/\s+/).slice(0, 2)
-  .map(word => word[0].toUpperCase()).join(''))
+function initials(name) {
+  return name.trim().split(/\s+/).slice(0, 2).map(word => word[0].toUpperCase()).join('')
+}
+function avatarFor(person) {
+  return avatars.find(option => option.id === person.avatar)?.symbol || initials(person.name)
+}
 const rows = computed(() => journal.value?.items ?? [])
 const lastPage = computed(() => Math.max(1, Math.ceil((journal.value?.totalCount ?? 0) / (journal.value?.pageSize ?? 25))))
 const formatHours = new Intl.NumberFormat('ru-RU', { maximumSignificantDigits: 16 }).format
@@ -88,7 +115,7 @@ const formatRowDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 
 const displayRowDate = value => formatRowDate.format(new Date(value + 'T12:00:00'))
 
 const heading = computed(() => {
-  if (tab.value === 'employees') return ['Сотрудники', 'Назначения и права доступа']
+  if (tab.value === 'employees') return ['Сотрудники', 'Аккаунты, права доступа и активность', 'employee']
   if (tab.value === 'projects') return ['Проекты', 'Справочник проектов компании', 'project']
   if (tab.value === 'tasks') return ['Задачи', 'Справочник задач по проектам', 'task']
   return ['Журнал времени', '', 'entry']
@@ -114,6 +141,7 @@ function clearSession() {
   projects.value = []
   tasks.value = []
   employees.value = []
+  employeeFilter.value = 'active'
   taskFilter.value = 'active'
   page.value = 1
   tab.value = 'journal'
@@ -128,7 +156,7 @@ async function loadCatalogs() {
   if (!session) return
   const profile = await api('sessions/current')
   if (employee.value !== session) return
-  if (profile.role !== session.role) {
+  if (profile.role !== session.role || profile.name !== session.name || profile.avatar !== session.avatar) {
     employee.value = session = profile
     if (!isAdministrator.value) {
       employees.value = []
@@ -275,8 +303,7 @@ async function authenticate() {
   busy.value = true
   error.value = ''
   try {
-    const { name, login, password } = credentials.value
-    if (registering.value) await api('employees', 'POST', { name, login, password })
+    const { login, password } = credentials.value
     employee.value = await api('sessions', 'POST', { login, password })
     credentials.value.password = ''
     await refresh()
@@ -312,13 +339,35 @@ async function openForm(kind, item = null, removing = false, repeatSource = null
   } else if (kind === 'project') {
     form.value = item ? { name: item.name, code: item.code, isActive: item.isActive }
       : { name: '', code: '', isActive: true }
-  } else {
+  } else if (kind === 'task') {
     form.value = item ? { name: item.name, projectId: item.projectId, isActive: item.isActive,
       assignedEmployeeId: item.assignedEmployeeId }
       : { name: '', projectId: '', isActive: true, assignedEmployeeId: null }
+  } else if (kind === 'employee') {
+    form.value = { login: '', password: '' }
+  } else if (kind === 'profile') {
+    form.value = { name: employee.value.name, avatar: employee.value.avatar || 'initials' }
   }
   await nextTick()
   dialog.value.showModal()
+}
+
+async function openActivity(person) {
+  formError.value = ''
+  activity.value = null
+  activityLoading.value = true
+  modal.value = { kind: 'activity', item: person }
+  const opened = modal.value
+  await nextTick()
+  dialog.value.showModal()
+  try {
+    const result = await api('employees/' + person.id + '/activity?' + new URLSearchParams({ date: today }))
+    if (modal.value === opened) activity.value = result
+  } catch (failure) {
+    if (modal.value === opened) handleError(failure, formError)
+  } finally {
+    if (modal.value === opened) activityLoading.value = false
+  }
 }
 
 async function save() {
@@ -340,9 +389,13 @@ async function save() {
 
   busy.value = true
   try {
-    await api(path, removing ? 'DELETE' : item ? 'PUT' : 'POST', payload)
+    const method = removing ? 'DELETE' : (item || kind === 'profile') ? 'PUT' : 'POST'
+    const result = await api(path, method, payload)
+    if (kind === 'profile') employee.value = result
+    if (kind === 'employee') form.value = {}
     dialog.value.close()
-    message.value = removing ? 'Запись удалена.' : 'Изменения сохранены.'
+    message.value = removing ? (kind === 'employee' ? 'Доступ сотрудника закрыт.' : 'Запись удалена.')
+      : kind === 'employee' ? 'Аккаунт создан. Передайте сотруднику логин и пароль.' : 'Изменения сохранены.'
     if (removing && kind === 'entry' && rows.value.length === 1 && page.value > 1) page.value--
     await refresh()
   } catch (failure) {
@@ -366,19 +419,12 @@ async function save() {
     </section>
     <section class="auth-panel">
       <form class="auth-form" @submit.prevent="authenticate">
-        <h2>{{ registering ? 'Создать аккаунт' : 'Войти в табель' }}</h2>
-        <p>{{ registering ? 'Заполните данные сотрудника.' : 'Введите логин и пароль сотрудника.' }}</p>
-        <label v-if="registering">Имя <input v-model="credentials.name" autocomplete="name" maxlength="100" required></label>
-        <label>Логин <input v-model="credentials.login" autocomplete="username" maxlength="32"
-          :pattern="registering ? '[A-Za-z0-9][A-Za-z0-9_.\\-]{2,31}' : undefined" required></label>
-        <label>Пароль <input v-model="credentials.password" type="password"
-          :autocomplete="registering ? 'new-password' : 'current-password'" :minlength="registering ? 10 : undefined" maxlength="128" required></label>
-        <p v-if="registering" class="hint">Логин — от 3 латинских букв, цифр или знаков . _ -. Пароль — от 10 символов.</p>
+        <h2>Войти в табель</h2>
+        <p>Введите логин и пароль, выданные администратором.</p>
+        <label>Логин <input v-model="credentials.login" autocomplete="username" maxlength="32" required></label>
+        <label>Пароль <input v-model="credentials.password" type="password" autocomplete="current-password" maxlength="128" required></label>
         <p v-if="error" class="notice danger" role="alert">{{ error }}</p>
-        <button class="primary" :disabled="busy">{{ registering ? 'Зарегистрироваться' : 'Войти' }}</button>
-        <button class="link-button" type="button" :disabled="busy" @click="registering = !registering; error = ''">
-          {{ registering ? 'Уже есть аккаунт? Войти' : 'Создать аккаунт сотрудника' }}
-        </button>
+        <button class="primary" :disabled="busy">Войти</button>
       </form>
     </section>
   </main>
@@ -393,8 +439,9 @@ async function save() {
           <span class="nav-icon" aria-hidden="true">{{ item.icon }}</span>{{ item.name }}
         </button>
       </nav>
-      <div class="profile"><span class="avatar" aria-hidden="true">{{ avatar }}</span><div class="profile-identity">
-        <strong>{{ employee.name }}</strong><small>{{ roleLabels[employee.role] }}</small></div>
+      <div class="profile"><button type="button" class="profile-button" aria-label="Мой профиль" @click="openForm('profile')">
+        <span class="avatar" :data-avatar="employee.avatar" aria-hidden="true">{{ avatarFor(employee) }}</span><span class="profile-identity">
+          <strong>{{ employee.name }}</strong><small>{{ roleLabels[employee.role] }}</small></span></button>
         <button type="button" class="link-button" @click="logout">Выйти</button></div>
     </header>
 
@@ -472,22 +519,36 @@ async function save() {
         </template>
 
         <section v-else-if="tab === 'employees'" class="card">
-          <div class="card-heading"><h2>Права доступа</h2><span>{{ employees.length }}</span></div>
+          <div class="card-heading"><h2>Права доступа</h2><span>{{ employeeRows.length }}</span></div>
+          <div class="catalog-filter">
+            <label>Показать сотрудников
+              <select v-model="employeeFilter"><option value="active">С доступом</option><option value="disabled">Без доступа</option></select>
+            </label>
+          </div>
           <div class="table-wrap" role="region" aria-label="Список сотрудников" tabindex="0">
             <table>
               <thead><tr><th>Сотрудник</th><th>Логин</th><th v-if="showDemoPasswords">Демо-пароль</th><th>Роль</th><th>Действия</th></tr></thead>
               <tbody>
-                <tr v-for="person in employees" :key="person.id">
-                  <td><strong>{{ person.name }}</strong></td><td>{{ person.login }}</td>
+                <tr v-for="person in employeeRows" :key="person.id">
+                  <td><div class="directory-person">
+                    <span class="avatar" :data-avatar="person.avatar" aria-hidden="true">{{ avatarFor(person) }}</span>
+                    <strong>{{ person.name }}</strong>
+                  </div></td><td>{{ person.login }}</td>
                   <td v-if="showDemoPasswords"><code v-if="person.demoPassword">{{ person.demoPassword }}</code><span v-else>—</span></td>
-                  <td><span class="badge" :class="person.role === 'employee' ? 'inactive' : 'met'">{{ roleLabels[person.role] }}</span></td>
-                  <td class="row-actions">
+                  <td><span class="badge" :class="!person.isEnabled || person.role === 'employee' ? 'inactive' : 'met'">
+                    {{ person.isEnabled ? roleLabels[person.role] : 'Доступ закрыт' }}
+                  </span></td>
+                  <td><div class="row-actions">
+                    <button @click="openActivity(person)">Активность</button>
                     <span v-if="person.role === 'owner'" class="hint">Роль защищена</span>
-                    <button v-else-if="person.role === 'employee'" :disabled="busy"
+                    <button v-else-if="person.isEnabled && person.role === 'employee'" :disabled="busy"
                       @click="performAction('employees/' + person.id + '/administrator', 'Права администратора выданы.', { isAdministrator: true })">Сделать администратором</button>
-                    <button v-else-if="isOwner" class="delete-link" :disabled="busy"
+                    <button v-else-if="person.isEnabled && isOwner" class="delete-link" :disabled="busy"
                       @click="performAction('employees/' + person.id + '/administrator', 'Права администратора отозваны.', { isAdministrator: false })">Снять права</button>
-                  </td>
+                    <button v-if="person.isEnabled && person.id !== employee.id &&
+                      (person.role === 'employee' || (isOwner && person.role === 'administrator'))"
+                      class="delete-link" :disabled="busy" @click="openForm('employee', person, true)">Убрать</button>
+                  </div></td>
                 </tr>
               </tbody>
             </table>
@@ -539,13 +600,39 @@ async function save() {
     </main>
   </div>
 
-  <dialog ref="dialog" aria-labelledby="modal-heading" @cancel="busy && $event.preventDefault()">
+  <dialog ref="dialog" :class="{ 'activity-dialog': modal?.kind === 'activity' }" aria-labelledby="modal-heading"
+    @cancel="busy && $event.preventDefault()" @close="form = {}; modal = null">
     <form v-if="modal" @submit.prevent="save">
       <div class="dialog-heading">
-        <h2 id="modal-heading">{{ modal.removing ? 'Подтвердите удаление' : modal.item ? 'Редактирование' : modal.repeating ? 'Повторить проводку' : kinds[modal.kind].newTitle }}</h2>
+        <h2 id="modal-heading">{{ modalTitle }}</h2>
         <button type="button" class="link-button" aria-label="Закрыть" :disabled="busy" @click="dialog.close()">✕</button>
       </div>
-      <p v-if="modal.removing">Удалить «{{ modal.item.name ?? modal.item.description }}»?</p>
+      <template v-if="modal.kind === 'activity'">
+        <p v-if="activityLoading" role="status">Загружаем активность…</p>
+        <EmployeeActivity v-else-if="activity" :activity="activity" />
+      </template>
+      <p v-else-if="modal.removing && modal.kind === 'employee'">
+        Закрыть доступ сотруднику «{{ modal.item.name }}»? Текущие сессии завершатся, а списанные часы останутся в истории.
+      </p>
+      <p v-else-if="modal.removing">Удалить «{{ modal.item.name ?? modal.item.description }}»?</p>
+      <template v-else-if="modal.kind === 'employee'">
+        <label>Логин <input v-model="form.login" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{2,31}" maxlength="32"
+          autocomplete="off" title="От 3 символов. Латинские буквы, цифры и знаки . _ -" required autofocus></label>
+        <label>Пароль <input v-model="form.password" type="password" minlength="10" maxlength="128"
+          autocomplete="new-password" required></label>
+        <p class="hint">Пароль — от 10 символов. Имя и аватар сотрудник выберет после входа.</p>
+      </template>
+      <template v-else-if="modal.kind === 'profile'">
+        <label>Имя <input v-model="form.name" maxlength="100" required autofocus></label>
+        <fieldset class="avatar-picker">
+          <legend>Аватар</legend>
+          <label v-for="option in avatars" :key="option.id">
+            <input v-model="form.avatar" type="radio" name="avatar" :value="option.id">
+            <span class="avatar" :data-avatar="option.id" aria-hidden="true">{{ option.symbol || initials(form.name || employee.name) }}</span>
+            {{ option.label }}
+          </label>
+        </fieldset>
+      </template>
       <template v-else-if="modal.kind === 'entry'">
         <label>Задача
           <select v-model="form.taskId" required :disabled="modal.item?.taskIsActive === false"
@@ -579,19 +666,21 @@ async function save() {
         <label v-if="modal.kind === 'task'">Исполнитель
           <select v-model="form.assignedEmployeeId">
             <option :value="null">Без исполнителя</option>
-            <option v-for="person in employees" :key="person.id" :value="person.id">{{ person.name }} · {{ person.login }}</option>
+            <option v-if="modal.item?.assignedEmployeeId && !activeEmployees.some(person => person.id === modal.item.assignedEmployeeId)"
+              :value="modal.item.assignedEmployeeId">{{ modal.item.assignedEmployeeName }} · без доступа</option>
+            <option v-for="person in activeEmployees" :key="person.id" :value="person.id">{{ person.name }} · {{ person.login }}</option>
           </select>
         </label>
         <p v-if="modal.kind === 'task' && !projects.length" class="hint">Сначала добавьте проект в справочник.</p>
         <label class="checkbox"><input v-model="form.isActive" type="checkbox"> Активная запись</label>
       </template>
       <p v-if="formError" class="notice danger" role="alert">{{ formError }}</p>
-      <div class="dialog-actions">
+      <div v-if="modal.kind !== 'activity'" class="dialog-actions">
         <button type="button" :disabled="busy" :autofocus="modal.removing" @click="dialog.close()">Отмена</button>
         <button :class="modal.removing ? 'destructive' : 'primary'"
           :disabled="busy || (!modal.removing && ((!modal.item && modal.kind === 'entry' && !activeTasks.length) ||
             (modal.kind === 'task' && !projects.length)))">
-          {{ modal.removing ? 'Удалить' : 'Сохранить' }}
+          {{ modal.removing ? (modal.kind === 'employee' ? 'Закрыть доступ' : 'Удалить') : 'Сохранить' }}
         </button>
       </div>
     </form>

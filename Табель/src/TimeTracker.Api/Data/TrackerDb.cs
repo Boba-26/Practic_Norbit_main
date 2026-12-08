@@ -72,6 +72,8 @@ public sealed class Employee
     public string Role { get; set; } = EmployeeRoles.Employee;
     public string SessionKey { get; set; } = Guid.NewGuid().ToString("N");
     public bool IsDemo { get; set; }
+    public bool IsEnabled { get; set; } = true;
+    public string Avatar { get; set; } = "initials";
 }
 
 public sealed class TimeEntry

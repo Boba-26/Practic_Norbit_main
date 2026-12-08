@@ -42,8 +42,8 @@ internal sealed class EmployeeSession(TrackerDb db, IHostEnvironment environment
         return Task.CompletedTask;
     }
 
-    internal bool CanSignIn(Employee employee, HttpContext context) => !employee.IsDemo ||
-        IsLocalDemo(context, environment, configuration);
+    internal bool CanSignIn(Employee employee, HttpContext context) => employee.IsEnabled &&
+        (!employee.IsDemo || IsLocalDemo(context, environment, configuration));
 
     internal static bool IsLocalDemo(HttpContext context, IHostEnvironment environment, IConfiguration configuration) =>
         environment.IsDevelopment() && configuration.GetValue<bool>("Demo:Enabled")

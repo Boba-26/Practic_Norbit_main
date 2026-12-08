@@ -46,6 +46,26 @@ public sealed class SessionsController(TrackerDb db, IPasswordHasher<Employee> h
         return employee is null ? Unauthorized() : EmployeeView.From(employee);
     }
 
+    /// <summary>Изменить имя и аватар сотрудника в его текущей сессии.</summary>
+    [HttpPut("current/profile")]
+    [ProducesResponseType(typeof(EmployeeView), 200)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(401)]
+    public async Task<ActionResult<EmployeeView>> UpdateProfile(ProfileInput input, CancellationToken ct)
+    {
+        var id = EmployeeSession.GetEmployeeId(User);
+        var updated = await db.Employees.Where(employee => employee.Id == id && employee.IsEnabled)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(employee => employee.Name, input.Name.Trim())
+                .SetProperty(employee => employee.Avatar, input.Avatar), ct);
+        if (updated == 0)
+        {
+            return Unauthorized();
+        }
+
+        var employee = await db.Employees.AsNoTracking().SingleAsync(item => item.Id == id, ct);
+        return EmployeeView.From(employee);
+    }
+
     /// <summary>Завершить текущую сессию.</summary>
     [HttpDelete("current")]
     [ProducesResponseType(204)]

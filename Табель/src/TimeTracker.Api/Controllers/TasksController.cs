@@ -45,7 +45,7 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
             return Problem(statusCode: 404, title: "Проект не найден.");
         }
 
-        if (!await AssigneeExists(input.AssignedEmployeeId, ct))
+        if (!await AssigneeIsAvailable(input.AssignedEmployeeId, ct))
         {
             return Problem(statusCode: 404, title: "Исполнитель не найден.");
         }
@@ -88,7 +88,8 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
             return Problem(statusCode: 404, title: "Проект не найден.");
         }
 
-        if (!await AssigneeExists(input.AssignedEmployeeId, ct))
+        if (entity.AssignedEmployeeId != input.AssignedEmployeeId
+            && !await AssigneeIsAvailable(input.AssignedEmployeeId, ct))
         {
             return Problem(statusCode: 404, title: "Исполнитель не найден.");
         }
@@ -206,8 +207,8 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
     private Task<TaskView?> FindView(int id, CancellationToken ct) =>
         db.Tasks.AsNoTracking().Where(entity => entity.Id == id).Select(TaskView.Select).SingleOrDefaultAsync(ct);
 
-    private Task<bool> AssigneeExists(int? id, CancellationToken ct) =>
-        id is null ? Task.FromResult(true) : db.Employees.AnyAsync(item => item.Id == id, ct);
+    private Task<bool> AssigneeIsAvailable(int? id, CancellationToken ct) =>
+        id is null ? Task.FromResult(true) : db.Employees.AnyAsync(item => item.Id == id && item.IsEnabled, ct);
 
     private async Task<bool> Save(CancellationToken ct)
     {

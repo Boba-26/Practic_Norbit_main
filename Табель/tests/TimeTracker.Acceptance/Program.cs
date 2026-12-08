@@ -21,7 +21,9 @@ const string weekPath = "time-entries/week";
 
 await Send(guest, "GET", "time-entries", 401);
 await Send(guest, "GET", $"{weekPath}?date={day}", 401);
+await Send(guest, "POST", "employees", 401, new { login = key, password = "Local-acceptance-2026!" });
 await Send(first, "POST", "sessions", 401, new { login = key, password = "wrong" });
+var ownerProfile = await Send(owner, "POST", "sessions", 200, new { login = "admin", password = "admin" });
 await SignIn(first, "a" + key);
 await SignIn(second, "b" + key);
 var firstId = Id(await Send(first, "GET", "sessions/current", 200));
@@ -31,10 +33,12 @@ var secondRole = $"employees/{secondId}/administrator";
 var grant = new { isAdministrator = true };
 var revoke = new { isAdministrator = false };
 await Send(first, "GET", "employees", 403);
+await Send(first, "POST", "employees", 403, new { login = key, password = "Local-acceptance-2026!" });
+await Send(first, "GET", $"employees/{secondId}/activity?date={day}", 403);
 await Send(first, "PUT", firstRole, 403, grant);
 await Send(first, "POST", "projects", 403, new { name = "Портал", code = key, isActive = true });
-var ownerProfile = await Send(owner, "POST", "sessions", 200, new { login = "admin", password = "admin" });
 Check(ownerProfile.GetProperty("role").GetString() == "owner", "Главный администратор создан");
+await Send(owner, "DELETE", $"employees/{Id(ownerProfile)}", 409);
 await Send(owner, "PUT", $"employees/{Id(ownerProfile)}/administrator", 409, revoke);
 await Send(owner, "PUT", firstRole, 200, grant);
 var directory = await Send(first, "GET", "employees", 200);
@@ -52,6 +56,12 @@ await Send(second, "GET", "employees", 200);
 await Send(second, "PUT", firstRole, 403, revoke);
 await Send(owner, "PUT", secondRole, 200, revoke);
 await Send(second, "GET", "employees", 403);
+await Send(second, "PUT", "sessions/current/profile", 400, new { name = "Профиль", avatar = "../avatar" });
+var editedProfile = await Send(second, "PUT", "sessions/current/profile", 200,
+    new { name = "Второй сотрудник", avatar = "star", role = "owner" });
+Check(editedProfile.GetProperty("name").GetString() == "Второй сотрудник"
+    && editedProfile.GetProperty("avatar").GetString() == "star"
+    && editedProfile.GetProperty("role").GetString() == "employee", "Сотрудник меняет только имя и аватар");
 foreach (var query in new[] { "", "?date=", "?date=08.12.2026", "?date=2026-02-29", "?date=2026-12-08T12:00:00", "?date=9999-12-31" })
 {
     await Send(first, "GET", weekPath + query, 400);
@@ -202,6 +212,20 @@ Check(!accepted.GetProperty("isActive").GetBoolean() && accepted.GetProperty("wo
 await Send(second, "POST", "time-entries", 409, Entry(assigned, 1, "2026-12-11"));
 await Send(first, "DELETE", assignedPath, 204);
 await Send(first, "DELETE", $"projects/{disposableProject}", 204);
+await Send(first, "GET", $"employees/{secondId}/activity?date=08.12.2026", 400);
+var activity = await Send(first, "GET", $"employees/{secondId}/activity?date={day}", 200);
+var activityDays = activity.GetProperty("days");
+Check(activityDays.GetArrayLength() == 84, "Календарь содержит 12 полных недель");
+Check(activity.GetProperty("start").GetString() == "2026-09-21"
+    && activity.GetProperty("end").GetString() == "2026-12-13", "Границы календаря");
+var dateActivity = activityDays.EnumerateArray().Single(item => item.GetProperty("date").GetString() == day);
+CheckStatus(dateActivity, 24, "above");
+await Send(first, "DELETE", $"employees/{secondId}", 204);
+await Send(second, "GET", "sessions/current", 401);
+await Send(second, "POST", "sessions", 401, new { login = "b" + key, password = "Local-acceptance-2026!" });
+var inactiveActivity = await Send(first, "GET", $"employees/{secondId}/activity?date={day}", 200);
+Check(inactiveActivity.GetProperty("totalHours").GetDecimal() == activity.GetProperty("totalHours").GetDecimal(),
+    "Отключение аккаунта сохраняет статистику");
 await Send(first, "DELETE", "sessions/current", 204);
 await Send(first, "GET", "sessions/current", 401);
 
@@ -233,7 +257,7 @@ HttpClient Connect() => new(new HttpClientHandler
 async Task SignIn(HttpClient client, string login)
 {
     const string password = "Local-acceptance-2026!";
-    await Send(client, "POST", "employees", 201, new { login, name = "Тестовый сотрудник", password });
+    await Send(owner, "POST", "employees", 201, new { login, password });
     await Send(client, "POST", "sessions", 200, new { login, password });
 }
 
