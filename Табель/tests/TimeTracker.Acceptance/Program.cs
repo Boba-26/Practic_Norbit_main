@@ -204,15 +204,30 @@ var disposableTask = Id(await Send(first, "POST", "tasks", 201, new { name = "А
 await Send(first, "DELETE", $"tasks/{disposableTask}", 204);
 var assigned = Id(await Send(first, "POST", "tasks", 201, new
 {
-    name = "Задача на приёмку", projectId = otherProject, isActive = true, assignedEmployeeId = secondId,
+    name = "Задача на приёмку", projectId = otherProject, isActive = true,
 }));
 var assignedPath = $"tasks/{assigned}";
+var assignment = new { assignedEmployeeId = secondId };
+await Send(second, "PUT", assignedPath + "/assignment", 403, assignment);
+await Send(first, "PUT", assignedPath + "/assignment", 404, new { assignedEmployeeId = int.MaxValue });
+var assignedView = await Send(first, "PUT", assignedPath + "/assignment", 200, assignment);
+Check(assignedView.GetProperty("assignedEmployeeId").GetInt32() == secondId &&
+    assignedView.GetProperty("projectId").GetInt32() == otherProject, "Назначение меняет исполнителя, сохраняя проект");
 await Send(first, "PUT", assignedPath + "/submission", 403);
 await Send(first, "PUT", assignedPath + "/acceptance", 409);
 await Send(second, "PUT", assignedPath + "/acceptance", 403);
+var rejection = new { reviewNote = "Добавить результаты проверки." };
+await Send(first, "PUT", assignedPath + "/rejection", 409, rejection);
 var submitted = await Send(second, "PUT", assignedPath + "/submission", 200);
 Check(submitted.GetProperty("workflowState").GetString() == "submitted", "Исполнитель передал задачу на приёмку");
+await Send(second, "PUT", assignedPath + "/rejection", 403, rejection);
+var returned = await Send(first, "PUT", assignedPath + "/rejection", 200, rejection);
+Check(returned.GetProperty("workflowState").GetString() == "open" && returned.GetProperty("isActive").GetBoolean() &&
+    returned.GetProperty("assignedEmployeeId").GetInt32() == secondId &&
+    returned.GetProperty("reviewNote").GetString() == rejection.reviewNote, "Задача возвращена исполнителю с комментарием");
+await Send(second, "PUT", assignedPath + "/submission", 200);
 var accepted = await Send(first, "PUT", assignedPath + "/acceptance", 200);
+await Send(first, "PUT", assignedPath + "/assignment", 409, assignment);
 Check(!accepted.GetProperty("isActive").GetBoolean() && accepted.GetProperty("workflowState").GetString() == "accepted",
     "Приёмка закрывает задачу для новых списаний");
 await Send(second, "POST", "time-entries", 409, Entry(assigned, 1, "2026-12-11"));

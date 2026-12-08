@@ -26,6 +26,7 @@ const employees = ref([])
 const activity = ref(null)
 const activityLoading = ref(false)
 const entryFiles = ref([])
+const entryTaskSearch = ref('')
 const savedCredentials = ref(null)
 const attachments = ref(null)
 const taskFilter = ref('active')
@@ -55,11 +56,12 @@ const navigation = computed(() => isAdministrator.value
   ? [...tabs, { id: 'employees', name: 'Сотрудники', icon: '♙' }] : tabs)
 const roleLabels = { owner: 'Главный администратор', administrator: 'Администратор', employee: 'Сотрудник' }
 const visibleTasks = computed(() => tasks.value.filter(task => {
-  if (taskFilter.value === 'mine') return task.assignedEmployeeId === employee.value?.id
-  if (taskFilter.value === 'submitted') return task.workflowState === 'submitted'
+  if (taskFilter.value === 'mine') return task.isActive && task.assignedEmployeeId === employee.value?.id
+  if (taskFilter.value === 'submitted') return task.isActive && task.workflowState === 'submitted'
   if (taskFilter.value === 'inactive') return !task.isActive
   return task.isActive
 }))
+const reviewCount = computed(() => tasks.value.filter(task => task.isActive && task.workflowState === 'submitted').length)
 const catalogRows = computed(() => tab.value === 'projects' ? projects.value : visibleTasks.value)
 const filters = [
   { id: 'day', name: 'День' }, { id: 'month', name: 'Месяц' }, { id: 'all', name: 'Всё время' },
@@ -69,6 +71,8 @@ const kinds = {
   entry: { path: 'time-entries', title: 'Проводка', newTitle: 'Записать время' },
   project: { path: 'projects', title: 'Проект', newTitle: 'Добавить проект' },
   task: { path: 'tasks', title: 'Задача', newTitle: 'Добавить задачу' },
+  assignment: { path: 'tasks', suffix: '/assignment', newTitle: 'Назначить исполнителя' },
+  rejection: { path: 'tasks', suffix: '/rejection', newTitle: 'Вернуть на доработку' },
   employee: { path: 'employees', newTitle: 'Добавить сотрудника' },
   profile: { path: 'sessions/current/profile', newTitle: 'Мой профиль' },
 }
@@ -88,17 +92,29 @@ const modalTitle = computed(() => {
   if (savedCredentials.value) return 'Учётные данные сотрудника'
   if (current.kind === 'credentials') return 'Данные для входа · ' + current.item.name
   if (current.removing) return current.kind === 'employee' ? 'Убрать сотрудника' : 'Подтвердите удаление'
-  if (current.repeating) return 'Повторить проводку'
+  if (current.kind === 'assignment' || current.kind === 'rejection') return kinds[current.kind].newTitle
   return current.item ? 'Редактирование' : kinds[current.kind].newTitle
 })
 const dateForNewEntry = computed(() => filter.value === 'day' && selectedDay.value ? selectedDay.value : today)
 const decimalHours = /^(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/
 const projectsById = computed(() => new Map(projects.value.map(project => [project.id, project])))
 const activeTasks = computed(() => tasks.value.filter(item => item.isActive))
+const normalizeTaskSearch = text => text.toLowerCase().replaceAll('ё', 'е')
+const matchingEntryTasks = computed(() => {
+  const terms = normalizeTaskSearch(entryTaskSearch.value).trim().split(/\s+/).filter(Boolean)
+  return activeTasks.value.filter(task => {
+    const project = projectsById.value.get(task.projectId)
+    const searchable = normalizeTaskSearch([task.name, task.projectName, project?.code].join(' '))
+    return terms.every(term => searchable.includes(term))
+  })
+})
+const myEntryTasks = computed(() => matchingEntryTasks.value.filter(task => task.assignedEmployeeId === employee.value?.id))
 const taskGroups = computed(() => projects.value.map(project => ({
   ...project,
-  tasks: activeTasks.value.filter(task => task.projectId === project.id),
+  tasks: matchingEntryTasks.value.filter(task => task.projectId === project.id && task.assignedEmployeeId !== employee.value?.id),
 })).filter(project => project.tasks.length))
+const selectedOutsideSearch = computed(() => matchingEntryTasks.value.some(task => task.id === form.value.taskId)
+  ? null : activeTasks.value.find(task => task.id === form.value.taskId))
 const periodSelected = computed(() => filter.value === 'all' ||
   Boolean(filter.value === 'day' ? selectedDay.value : selectedMonth.value))
 const day = computed(() => journal.value?.day)
@@ -324,19 +340,19 @@ async function logout() {
   }
 }
 
-async function openForm(kind, item = null, removing = false, repeatSource = null) {
+async function openForm(kind, item = null, removing = false) {
   error.value = ''
   message.value = ''
   formError.value = ''
-  modal.value = { kind, item, removing, repeating: Boolean(repeatSource) }
+  modal.value = { kind, item, removing }
   if (kind === 'entry') {
     entryFiles.value = []
-    const source = item ?? repeatSource
+    entryTaskSearch.value = ''
     form.value = {
-      taskId: source?.taskId ?? '',
+      taskId: item?.taskId ?? '',
       date: item?.date ?? dateForNewEntry.value,
-      hours: source?.hours ?? '',
-      description: source?.description ?? '',
+      hours: item?.hours ?? '',
+      description: item?.description ?? '',
     }
   } else if (kind === 'project') {
     form.value = item ? { name: item.name, code: item.code, isActive: item.isActive }
@@ -345,6 +361,11 @@ async function openForm(kind, item = null, removing = false, repeatSource = null
     form.value = item ? { name: item.name, projectId: item.projectId, isActive: item.isActive,
       assignedEmployeeId: item.assignedEmployeeId }
       : { name: '', projectId: '', isActive: true, assignedEmployeeId: null }
+  } else if (kind === 'assignment') {
+    form.value = { assignedEmployeeId: employees.value.some(person => person.id === item.assignedEmployeeId)
+      ? item.assignedEmployeeId : null }
+  } else if (kind === 'rejection') {
+    form.value = { reviewNote: '' }
   } else if (kind === 'employee') {
     form.value = { login: '', password: '' }
   } else if (kind === 'profile') {
@@ -416,7 +437,7 @@ function closeForm() {
 async function save() {
   if (savedCredentials.value || !kinds[modal.value?.kind]) return
   const { kind, item, removing } = modal.value
-  let path = kinds[kind].path + (item ? '/' + item.id : '')
+  let path = kinds[kind].path + (item ? '/' + item.id : '') + (kinds[kind].suffix ?? '')
   formError.value = ''
   let payload = removing ? undefined : form.value
   if (!removing && kind === 'entry') {
@@ -455,7 +476,7 @@ async function save() {
     }
     dialog.value.close()
     message.value = removing ? (kind === 'employee' ? 'Сотрудник удалён из списка.' : 'Запись удалена.')
-      : 'Изменения сохранены.'
+      : kind === 'rejection' ? 'Задача возвращена исполнителю.' : 'Изменения сохранены.'
     if (removing && kind === 'entry' && rows.value.length === 1 && page.value > 1) page.value--
     await refresh()
   } catch (failure) {
@@ -557,7 +578,6 @@ async function save() {
                     <td class="description" role="cell">{{ item.description }}</td><td class="hours" role="cell">{{ formatHours(item.hours) }} ч</td>
                     <td class="entry-actions" role="cell"><div class="row-actions">
                       <button v-if="item.attachmentCount" @click="openAttachments(item)">Файлы ({{ item.attachmentCount }})</button>
-                      <button v-if="item.taskIsActive" @click="openForm('entry', null, false, item)">Повторить</button>
                       <button @click="openForm('entry', item)">Изменить</button>
                       <button class="delete-link" @click="openForm('entry', item, true)">Удалить</button>
                     </div></td>
@@ -615,7 +635,7 @@ async function save() {
           <div v-if="tab === 'tasks'" class="catalog-filter">
             <label>Показать задачи
               <select v-model="taskFilter"><option value="active">Активные</option><option value="mine">Мои задачи</option>
-                <option v-if="isAdministrator" value="submitted">На приёмке</option><option value="inactive">Неактивные</option></select>
+                <option v-if="isAdministrator" value="submitted">На проверке ({{ reviewCount }})</option><option value="inactive">Неактивные и принятые</option></select>
             </label>
           </div>
           <div v-if="catalogRows.length" class="table-wrap" role="region" :aria-label="heading[0]" tabindex="0">
@@ -623,18 +643,23 @@ async function save() {
               <thead><tr><th>Название</th><th>{{ tab === 'projects' ? 'Код' : 'Проект' }}</th><th>Статус</th><th>Действия</th></tr></thead>
               <tbody>
                   <tr v-for="item in catalogRows" :key="item.id">
-                  <td><strong>{{ item.name }}</strong><small v-if="tab === 'tasks'">{{ item.assignedEmployeeName ?? 'Без исполнителя' }}</small></td>
+                  <td><strong>{{ item.name }}</strong><small v-if="tab === 'tasks'">{{ item.assignedEmployeeName ?? 'Без исполнителя' }}</small>
+                    <small v-if="item.reviewNote && (isAdministrator || item.assignedEmployeeId === employee.id)">{{ item.reviewNote }}</small></td>
                   <td><span v-if="item.code || projectsById.get(item.projectId)?.code" class="project-key">{{ item.code ?? projectsById.get(item.projectId).code }}</span>{{ item.projectName }}</td>
-                  <td><span class="badge" :class="item.workflowState === 'submitted' ? 'below' : item.isActive || item.workflowState === 'accepted' ? 'met' : 'inactive'">
+                  <td><span class="badge" :class="item.workflowState === 'submitted' || (item.isActive && item.reviewNote) ? 'below' : item.isActive || item.workflowState === 'accepted' ? 'met' : 'inactive'">
                     <i></i>{{ item.workflowState === 'accepted' ? 'Принята' : !item.isActive ? 'Неактивно' :
-                      item.workflowState === 'submitted' ? 'На приёмке' : tab === 'tasks' ? 'В работе' : 'Активен' }}
+                      item.workflowState === 'submitted' ? 'На проверке' : item.reviewNote ? 'На доработке' : tab === 'tasks' ? 'В работе' : 'Активен' }}
                   </span></td>
                   <td><div class="row-actions">
                     <button v-if="tab === 'tasks' && item.isActive && item.workflowState === 'open' && item.assignedEmployeeId === employee.id" :disabled="busy"
-                      @click="performAction('tasks/' + item.id + '/submission', 'Задача передана на приёмку.')">На приёмку</button>
-                    <button v-if="isAdministrator && item.workflowState === 'submitted'" :disabled="busy"
+                      @click="performAction('tasks/' + item.id + '/submission', 'Задача отправлена на проверку.')">Отправить на проверку</button>
+                    <button v-if="isAdministrator && item.isActive && item.workflowState === 'submitted'" :disabled="busy"
                       @click="performAction('tasks/' + item.id + '/acceptance', 'Задача принята и перемещена в неактивные.')">Принять</button>
+                    <button v-if="isAdministrator && item.isActive && item.workflowState === 'submitted'" :disabled="busy"
+                      @click="openForm('rejection', item)">Отклонить</button>
                     <button v-if="isAdministrator && tab === 'tasks' && item.isActive" :disabled="busy"
+                      @click="openForm('assignment', item)">Назначить исполнителя</button>
+                    <button v-if="isAdministrator && tab === 'tasks' && item.isActive && item.workflowState !== 'submitted'" :disabled="busy"
                       @click="performAction('tasks/' + item.id, 'Задача перемещена в неактивные.', {
                         name: item.name, projectId: item.projectId, assignedEmployeeId: item.assignedEmployeeId, isActive: false,
                       })">Убрать из активных</button>
@@ -707,12 +732,31 @@ async function save() {
           </label>
         </fieldset>
       </template>
+      <template v-else-if="modal.kind === 'assignment'">
+        <p>{{ modal.item.name }}</p>
+        <label>Исполнитель
+          <select v-model="form.assignedEmployeeId" autofocus>
+            <option :value="null">Без исполнителя</option>
+            <option v-for="person in employees" :key="person.id" :value="person.id">{{ person.name }} · {{ person.login }}</option>
+          </select>
+        </label>
+      </template>
+      <template v-else-if="modal.kind === 'rejection'">
+        <p>{{ modal.item.name }}</p>
+        <label>Что нужно доработать? <input v-model="form.reviewNote" maxlength="500" placeholder="Комментарий по желанию" autofocus></label>
+      </template>
       <template v-else-if="modal.kind === 'entry'">
+        <label v-if="modal.item?.taskIsActive !== false && activeTasks.length">Поиск задачи
+          <input v-model="entryTaskSearch" type="search" placeholder="Название задачи, проект или код" autofocus>
+        </label>
         <label>Задача
-          <select v-model="form.taskId" required :disabled="modal.item?.taskIsActive === false"
-            :autofocus="modal.item?.taskIsActive !== false">
+          <select v-model="form.taskId" required :disabled="modal.item?.taskIsActive === false">
             <option value="" disabled>Выберите задачу</option>
             <option v-if="modal.item?.taskIsActive === false" :value="modal.item.taskId">{{ modal.item.taskName }}</option>
+            <option v-else-if="selectedOutsideSearch" :value="selectedOutsideSearch.id">{{ selectedOutsideSearch.name }} · выбрана</option>
+            <optgroup v-if="myEntryTasks.length" label="Назначены мне">
+              <option v-for="item in myEntryTasks" :key="item.id" :value="item.id">{{ item.name }} · {{ item.projectName }}</option>
+            </optgroup>
             <optgroup v-for="project in taskGroups" :key="project.id" :label="project.name">
               <option v-for="item in project.tasks" :key="item.id" :value="item.id">{{ item.name }}</option>
             </optgroup>
@@ -720,6 +764,7 @@ async function save() {
         </label>
         <p v-if="modal.item?.taskIsActive === false" class="hint">Задача неактивна. В этой проводке её нельзя заменить.</p>
         <p v-else-if="!activeTasks.length" class="hint">Добавьте активную задачу в разделе «Задачи».</p>
+        <p v-else-if="!matchingEntryTasks.length" class="hint" role="status">По этому запросу задач нет.</p>
         <div class="form-grid">
           <label>Дата <input v-model="form.date" type="date" :autofocus="modal.item?.taskIsActive === false" required></label>
           <label>Часы <input :value="form.hours" type="number" step="any" min="0" max="24" placeholder="Например, 2,5"
@@ -758,7 +803,8 @@ async function save() {
         <button :class="modal.removing ? 'destructive' : 'primary'"
           :disabled="busy || (!modal.removing && ((!modal.item && modal.kind === 'entry' && !activeTasks.length) ||
             (modal.kind === 'task' && !projects.length)))">
-          {{ modal.removing ? (modal.kind === 'employee' ? 'Закрыть доступ' : 'Удалить') : 'Сохранить' }}
+          {{ modal.removing ? (modal.kind === 'employee' ? 'Удалить сотрудника' : 'Удалить') :
+            modal.kind === 'rejection' ? 'Вернуть на доработку' : 'Сохранить' }}
         </button>
       </div>
     </form>

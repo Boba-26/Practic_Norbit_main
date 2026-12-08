@@ -23,6 +23,8 @@ public sealed record TaskInput(
     [Range(1, int.MaxValue)] int? AssignedEmployeeId = null);
 
 public sealed record AdministratorInput([Required] bool? IsAdministrator);
+public sealed record TaskAssignmentInput([Range(1, int.MaxValue)] int? AssignedEmployeeId);
+public sealed record TaskRejectionInput([StringLength(500), SingleLine] string? ReviewNote);
 
 public sealed record EntryInput(
     [Required] DateOnly? Date,
@@ -61,11 +63,12 @@ public sealed record ProjectView(int Id, string Name, string Code, bool IsActive
 }
 
 public sealed record TaskView(int Id, string Name, int ProjectId, string ProjectName, bool IsActive,
-    int? AssignedEmployeeId, string? AssignedEmployeeName, string WorkflowState)
+    int? AssignedEmployeeId, string? AssignedEmployeeName, string WorkflowState, string? ReviewNote)
 {
     public static readonly Expression<Func<WorkTask, TaskView>> Select =
         task => new(task.Id, task.Name, task.ProjectId, task.Project.Name, task.IsActive,
-            task.AssignedEmployeeId, task.AssignedEmployee == null ? null : task.AssignedEmployee.Name, task.WorkflowState);
+            task.AssignedEmployeeId, task.AssignedEmployee == null ? null : task.AssignedEmployee.Name,
+            task.WorkflowState, task.ReviewNote);
 }
 
 public sealed record EntryView(int Id, DateOnly Date, decimal Hours, string Description,

@@ -98,6 +98,7 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
             (input.IsActive == true && entity.WorkflowState == TaskStates.Accepted))
         {
             entity.WorkflowState = TaskStates.Open;
+            entity.ReviewNote = null;
         }
         entity.AssignedEmployeeId = input.AssignedEmployeeId;
         entity.Name = input.Name.Trim();
@@ -108,6 +109,37 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
             return Problem(statusCode: 409, title: "Выбранный проект был удалён.");
         }
 
+        var result = (await FindView(id, ct))!;
+        await transaction.CommitAsync(ct);
+        return result;
+    }
+
+    /// <summary>Назначить или снять исполнителя активной задачи.</summary>
+    [HttpPut("{id:int}/assignment"), Authorize(Roles = EmployeeRoles.Administrators)]
+    [ProducesResponseType(typeof(TaskView), 200)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
+    public async Task<ActionResult<TaskView>> Assign(int id, TaskAssignmentInput input, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var task = await db.Tasks.FindAsync([id], ct);
+        if (task is null || !await AssigneeIsAvailable(input.AssignedEmployeeId, ct))
+        {
+            return Problem(statusCode: 404, title: "Задача или исполнитель не найдены.");
+        }
+        if (!task.IsActive)
+        {
+            return Problem(statusCode: 409, title: "Исполнителя можно назначить только на активную задачу.");
+        }
+        if (task.AssignedEmployeeId != input.AssignedEmployeeId)
+        {
+            task.AssignedEmployeeId = input.AssignedEmployeeId;
+            task.WorkflowState = TaskStates.Open;
+            task.ReviewNote = null;
+            await db.SaveChangesAsync(ct);
+        }
         var result = (await FindView(id, ct))!;
         await transaction.CommitAsync(ct);
         return result;
@@ -137,6 +169,7 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
         }
 
         task.WorkflowState = TaskStates.Submitted;
+        task.ReviewNote = null;
         await db.SaveChangesAsync(ct);
         var result = (await FindView(id, ct))!;
         await transaction.CommitAsync(ct);
@@ -149,7 +182,20 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
     [ProducesResponseType(403)]
     [ProducesResponseType(404)]
     [ProducesResponseType(409)]
-    public async Task<ActionResult<TaskView>> Accept(int id, CancellationToken ct)
+    public Task<ActionResult<TaskView>> Accept(int id, CancellationToken ct) =>
+        Review(id, accepted: true, note: null, ct);
+
+    /// <summary>Вернуть задачу исполнителю на доработку с необязательным комментарием.</summary>
+    [HttpPut("{id:int}/rejection"), Authorize(Roles = EmployeeRoles.Administrators)]
+    [ProducesResponseType(typeof(TaskView), 200)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
+    public Task<ActionResult<TaskView>> Reject(int id, TaskRejectionInput input, CancellationToken ct) =>
+        Review(id, accepted: false, note: input.ReviewNote, ct);
+
+    private async Task<ActionResult<TaskView>> Review(int id, bool accepted, string? note, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var task = await db.Tasks.FindAsync([id], ct);
@@ -157,13 +203,14 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
         {
             return NotFound();
         }
-        if (task.WorkflowState != TaskStates.Submitted)
+        if (!task.IsActive || task.WorkflowState != TaskStates.Submitted)
         {
             return Problem(statusCode: 409, title: "Сначала исполнитель должен передать задачу на приёмку.");
         }
 
-        task.WorkflowState = TaskStates.Accepted;
-        task.IsActive = false;
+        task.WorkflowState = accepted ? TaskStates.Accepted : TaskStates.Open;
+        task.IsActive = !accepted;
+        task.ReviewNote = accepted ? null : string.IsNullOrWhiteSpace(note) ? "Задача возвращена на доработку." : note.Trim();
         await db.SaveChangesAsync(ct);
         var result = (await FindView(id, ct))!;
         await transaction.CommitAsync(ct);

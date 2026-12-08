@@ -190,7 +190,7 @@ public sealed class EmployeesController(TrackerDb db, IPasswordHasher<Employee> 
                 return Problem(statusCode: 409, title: "Сохранённый пароль недоступен с текущими ключами сервера.");
             }
         }
-        else if (target.IsDemo && !target.HasCustomPassword && target.Login is "anna" or "ivan" or "maria")
+        else if (target.IsDemo && !target.HasCustomPassword)
         {
             var demoPassword = DatabaseBootstrap.DemoEmployeePassword;
             if (hasher.VerifyHashedPassword(target, target.PasswordHash, demoPassword) != PasswordVerificationResult.Failed)

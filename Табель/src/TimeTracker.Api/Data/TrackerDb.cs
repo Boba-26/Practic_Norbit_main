@@ -49,6 +49,7 @@ public sealed class WorkTask
     public int? AssignedEmployeeId { get; set; }
     public Employee? AssignedEmployee { get; set; }
     public string WorkflowState { get; set; } = TaskStates.Open;
+    public string? ReviewNote { get; set; }
 }
 
 public static class TaskStates
@@ -79,6 +80,7 @@ public sealed class Employee
     public string Avatar { get; set; } = "initials";
     public bool HasCustomPassword { get; set; }
     public string? ProtectedPassword { get; set; }
+    public bool ExpandedDemoSeeded { get; set; }
 }
 
 public sealed class TimeEntry

@@ -13,12 +13,19 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
     {
         await db.Database.MigrateAsync();
         await using var transaction = await db.Database.BeginTransactionAsync();
-        if (await db.Employees.AnyAsync(employee => employee.Role == EmployeeRoles.Owner))
+        var demo = environment.IsDevelopment() && configuration.GetValue<bool>("Demo:Enabled");
+        var seed = demo && configuration.GetValue<bool>("Demo:SeedData");
+        var existingOwner = await db.Employees.SingleOrDefaultAsync(employee => employee.Role == EmployeeRoles.Owner);
+        if (existingOwner is not null)
         {
+            if (seed && existingOwner.IsDemo && !existingOwner.ExpandedDemoSeeded)
+            {
+                await SeedExpandedDemoAsync(existingOwner);
+                await transaction.CommitAsync();
+            }
             return;
         }
 
-        var demo = environment.IsDevelopment() && configuration.GetValue<bool>("Demo:Enabled");
         var password = configuration["Bootstrap:OwnerPassword"];
         if (!demo && string.IsNullOrEmpty(password))
         {
@@ -33,12 +40,13 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
             throw new InvalidOperationException("Логин admin уже занят в существующей базе.");
         }
 
-        var seed = demo && configuration.GetValue<bool>("Demo:SeedData") &&
+        var empty = seed &&
             !await db.Employees.AnyAsync() && !await db.Projects.AnyAsync();
         var owner = AddEmployee("admin", "Алексей Орлов", demo ? "admin" : password!, EmployeeRoles.Owner, demo);
-        if (seed)
+        if (empty)
         {
             await SeedDemoAsync(owner);
+            await SeedExpandedDemoAsync(owner);
         }
         else
         {
@@ -81,6 +89,84 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
         }
         AddEntry(owner, documentation, today, 1.25m, "Сверка документации с API");
         AddEntry(anna, documentation, today, 3, "Описание сценария входа");
+        await db.SaveChangesAsync();
+    }
+
+    private async Task SeedExpandedDemoAsync(Employee owner)
+    {
+        var people = new (string Login, string Name, string Avatar)[]
+        {
+            ("elena", "Елена Морозова", "star"), ("dmitry", "Дмитрий Лебедев", "mountain"),
+            ("sofia", "София Соколова", "moon"), ("pavel", "Павел Власов", "wave"),
+            ("nina", "Нина Крылова", "leaf"),
+        };
+        var usedLogins = await db.Employees.Select(person => person.Login).ToListAsync();
+        var employees = new List<Employee> { owner };
+        foreach (var person in people.Where(person => !usedLogins.Contains(person.Login)))
+        {
+            var employee = AddEmployee(person.Login, person.Name, DemoEmployeePassword, EmployeeRoles.Employee, true);
+            employee.Avatar = person.Avatar;
+            employees.Add(employee);
+        }
+
+        var catalog = new (string Code, string Name, string[] Tasks)[]
+        {
+            ("ONBRD", "Адаптация сотрудников", ["Маршрут первого рабочего дня", "Обновление памятки наставника", "Проверка анкеты новичка", "Макет портала адаптации"]),
+            ("REPORT", "Операционная аналитика", ["Витрина показателей команды", "Выгрузка за квартал", "Сверка справочника отделов", "Проверка расчёта показателей"]),
+            ("DESK", "Управление заявками", ["Сценарий согласования заявок", "Категории сервисных заявок", "Правила уведомлений", "Карточка запроса оборудования"]),
+            ("MOBILE", "Мобильный кабинет", ["Экран рабочих уведомлений", "Тестирование авторизации", "Навигация по профилю", "Список команд в кабинете"]),
+            ("DOCFLOW", "Согласование документов", ["Шаблон служебной записки", "Очередь согласования", "Приёмочные испытания", "Проверка маршрута подписания"]),
+        };
+        var usedCodes = await db.Projects.Select(project => project.Code).ToListAsync();
+        var tasks = new List<WorkTask>();
+        foreach (var item in catalog.Where(item => !usedCodes.Contains(item.Code)))
+        {
+            var project = new Project { Code = item.Code, Name = item.Name, IsActive = true };
+            foreach (var name in item.Tasks)
+            {
+                var index = tasks.Count;
+                var state = (index % 8) switch
+                {
+                    2 => TaskStates.Submitted,
+                    3 => TaskStates.Accepted,
+                    _ => TaskStates.Open
+                };
+                var task = new WorkTask
+                {
+                    Name = name, Project = project, IsActive = state != TaskStates.Accepted,
+                    WorkflowState = state,
+                    AssignedEmployee = index % 7 == 6 ? null : employees[index % employees.Count],
+                    ReviewNote = index % 8 == 4 ? "Дополните результаты проверки примерами." : null
+                };
+                tasks.Add(task);
+            }
+        }
+        db.Tasks.AddRange(tasks);
+        owner.ExpandedDemoSeeded = true;
+        await db.SaveChangesAsync();
+
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var occupiedDays = (await db.TimeEntries.Where(entry => entry.EmployeeId == owner.Id && entry.Date >= today.AddDays(-76))
+            .Select(entry => entry.Date).Distinct().ToListAsync()).ToHashSet();
+        for (var index = 0; index < employees.Count; index++)
+        {
+            var person = employees[index];
+            var assigned = tasks.Where(task => task.AssignedEmployee == person).ToArray();
+            if (assigned.Length == 0) continue;
+
+            for (var offset = 0; offset <= 76; offset++)
+            {
+                var date = today.AddDays(-offset);
+                if (date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday ||
+                    (offset + index * 3) % 13 == 6 || (person == owner && occupiedDays.Contains(date))) continue;
+
+                var task = assigned[(offset + index) % assigned.Length];
+                var hours = ((offset + index) % 4) switch { 0 => 2.5m, 1 => 4m, 2 => 5.25m, _ => 6m };
+                AddEntry(person, task, date, hours, "Работа по задаче «" + task.Name + "»");
+                AddEntry(person, assigned[(offset + index + 1) % assigned.Length], date, 4,
+                    "Сверка результатов и подготовка материалов");
+            }
+        }
         await db.SaveChangesAsync();
     }
 
