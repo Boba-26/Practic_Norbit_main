@@ -4,6 +4,25 @@
 
 **Стек:** C# / ASP.NET Core Web API, Entity Framework Core, SQLite, Vue 3 и Vite. Веб-интерфейс и API запускаются вместе.
 
+## Быстрый запуск для проверки
+
+**На Windows с запущенным Docker Desktop:** скачайте [архив проекта](https://github.com/Boba-26/Practic_Norbit_main/archive/refs/heads/codex/timetracker-final.zip), распакуйте его и дважды нажмите `Start-Tabel.cmd` в папке «Табель». Скрипт соберёт контейнер, дождётся его готовности и откроет браузер. На macOS и Linux с Docker Compose тот же сценарий запускает команда `sh ./start-docker.sh` из папки «Табель».
+
+| Аккаунт | Пароль для локального Docker |
+| --- | --- |
+| `admin` | `Tabel-local-admin-2026!` |
+| `anna` и другие демосотрудники | `Tabel-local-team-2026!` |
+
+Адрес [127.0.0.1:8087](http://127.0.0.1:8087/) доступен на компьютере, где запущен Docker. В отдельной базе уже есть проекты, сотрудники, задачи и проводки. Изменения переживают пересоздание контейнера. Для остановки выполните `docker compose down`.
+
+**Через интернет, без локального Docker:**
+
+[![Развернуть в Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2FBoba-26%2FPractic_Norbit_main%2Ftree%2Fcodex%2Ftimetracker-final)
+
+Render попросит войти и подтвердить развёртывание. После сборки на странице сервиса появится HTTPS-адрес. Логин администратора — `admin`. Пароли для этого экземпляра генерирует Render. В разделе **Environment** пароль администратора находится в `Bootstrap__OwnerPassword`, пароль демосотрудников — в `Bootstrap__SamplePassword`. Тот, кто развернул сервис, может передать работодателю готовый адрес и подходящий аккаунт.
+
+Бесплатный Render подходит для демонстрации: SQLite на нём сбрасывается при перезапуске или переходе в режим сна. Для сохранения данных используйте локальный Docker или постоянный том на хостинге. [Ограничения Render Free](https://render.com/docs/free)
+
 ## Запуск на Windows, macOS и Linux
 
 Нужны .NET SDK 8, Node.js 20 или 22 и npm. На Windows из папки «Практика Норбит» выполните в PowerShell 7:

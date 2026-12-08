@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: norbit-tabel-review
+    runtime: docker
+    plan: free
+    rootDir: Табель
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: Bootstrap__SampleData
+        value: "true"
+      - key: Bootstrap__OwnerPassword
+        generateValue: true
+      - key: Bootstrap__SamplePassword
+        generateValue: true

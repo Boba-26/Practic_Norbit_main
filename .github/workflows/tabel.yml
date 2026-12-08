@@ -1,9 +1,9 @@
 name: Табель
 on:
   push:
-    paths: ['Табель/**', '.github/workflows/tabel.yml']
+    paths: ['Табель/**', 'render.yaml', '.github/workflows/tabel.yml']
   pull_request:
-    paths: ['Табель/**', '.github/workflows/tabel.yml']
+    paths: ['Табель/**', 'render.yaml', '.github/workflows/tabel.yml']
 jobs:
   verify:
     strategy:
@@ -64,5 +64,26 @@ jobs:
           } finally {
             if (-not $server.HasExited) { Stop-Process -InputObject $server }
           }
-      - if: runner.os == 'Linux'
-        run: docker build -t norbit-tabel .
+      - name: Проверка Docker Compose и сохранения SQLite
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -e
+          log_dir=$(mktemp -d)
+          cleanup() {
+            if [ "$?" -ne 0 ]; then docker compose logs; fi
+            docker compose down --volumes
+            rm -f "$log_dir/admin.cookies"
+            rmdir "$log_dir"
+          }
+          trap cleanup EXIT
+          docker compose up --build --wait --wait-timeout 120
+          base=http://127.0.0.1:8087
+          curl --fail --silent "$base/" | grep -q '<title>Табель'
+          curl --fail --silent --cookie-jar "$log_dir/admin.cookies" \
+            --json '{"login":"admin","password":"Tabel-local-admin-2026!"}' "$base/api/v1/sessions" | jq -e '.role == "owner"'
+          curl --fail --silent --cookie "$log_dir/admin.cookies" "$base/api/v1/projects" | jq -e 'length >= 5'
+          curl --fail --silent --cookie "$log_dir/admin.cookies" \
+            --json '{"name":"Проверка сохранения","code":"CI-KEEP","isActive":true}' "$base/api/v1/projects" | jq -e '.code == "CI-KEEP"'
+          docker compose up --force-recreate --wait --wait-timeout 120
+          curl --fail --silent --cookie "$log_dir/admin.cookies" "$base/api/v1/projects" | jq -e 'any(.[]; .code == "CI-KEEP")'

@@ -16,7 +16,10 @@ RUN dotnet publish --no-restore -c Release -o /output
 FROM mcr.microsoft.com/dotnet/aspnet:8.0
 WORKDIR /app
 COPY --from=publish /output .
-RUN mkdir /app/data && chown app:app /app/data
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /app/data /home/app/.aspnet/DataProtection-Keys \
+    && chown -R app:app /app/data /home/app/.aspnet
 USER app
 ENV ASPNETCORE_HTTP_PORTS=8080
 ENV ConnectionStrings__TimeTracker="Data Source=/app/data/timetracker.db;Foreign Keys=True"

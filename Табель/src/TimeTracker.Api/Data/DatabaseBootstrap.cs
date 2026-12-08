@@ -15,12 +15,13 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
         await using var transaction = await db.Database.BeginTransactionAsync();
         var demo = environment.IsDevelopment() && configuration.GetValue<bool>("Demo:Enabled");
         var seed = demo && configuration.GetValue<bool>("Demo:SeedData");
+        var sample = !demo && configuration.GetValue<bool>("Bootstrap:SampleData");
         var existingOwner = await db.Employees.SingleOrDefaultAsync(employee => employee.Role == EmployeeRoles.Owner);
         if (existingOwner is not null)
         {
             if (seed && existingOwner.IsDemo)
             {
-                if (!existingOwner.ExpandedDemoSeeded) await SeedExpandedDemoAsync(existingOwner);
+                if (!existingOwner.ExpandedDemoSeeded) await SeedExpandedDemoAsync(existingOwner, DemoEmployeePassword, demo: true);
                 if (!existingOwner.FreeDemoTasksSeeded) await SeedFreeTasksAsync(existingOwner);
                 if (!existingOwner.DemoJournalChecked) await ReconcileDemoJournalAsync(existingOwner);
                 await transaction.CommitAsync();
@@ -29,6 +30,12 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
         }
 
         var password = configuration["Bootstrap:OwnerPassword"];
+        var samplePassword = configuration["Bootstrap:SamplePassword"];
+        if (sample && (string.IsNullOrWhiteSpace(password) || password.Length < 12 ||
+            string.IsNullOrWhiteSpace(samplePassword) || samplePassword.Length < 12 || samplePassword == password))
+        {
+            throw new InvalidOperationException("Для учебной базы задайте разные пароли администратора и сотрудников длиной от 12 символов.");
+        }
         if (!demo && string.IsNullOrEmpty(password))
         {
             return;
@@ -42,13 +49,14 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
             throw new InvalidOperationException("Логин admin уже занят в существующей базе.");
         }
 
-        var empty = seed &&
+        var empty = (seed || sample) &&
             !await db.Employees.AnyAsync() && !await db.Projects.AnyAsync();
         var owner = AddEmployee("admin", "Алексей Орлов", demo ? "admin" : password!, EmployeeRoles.Owner, demo);
         if (empty)
         {
-            await SeedDemoAsync(owner);
-            await SeedExpandedDemoAsync(owner);
+            var employeePassword = demo ? DemoEmployeePassword : samplePassword!;
+            await SeedDemoAsync(owner, employeePassword, demo);
+            await SeedExpandedDemoAsync(owner, employeePassword, demo);
             await SeedFreeTasksAsync(owner);
             await ReconcileDemoJournalAsync(owner);
         }
@@ -59,11 +67,11 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
         await transaction.CommitAsync();
     }
 
-    private async Task SeedDemoAsync(Employee owner)
+    private async Task SeedDemoAsync(Employee owner, string password, bool demo)
     {
-        var anna = AddEmployee("anna", "Анна Волкова", DemoEmployeePassword, EmployeeRoles.Employee, true);
-        var ivan = AddEmployee("ivan", "Иван Кузнецов", DemoEmployeePassword, EmployeeRoles.Employee, true);
-        var maria = AddEmployee("maria", "Мария Соколова", DemoEmployeePassword, EmployeeRoles.Employee, true);
+        var anna = AddEmployee("anna", "Анна Волкова", password, EmployeeRoles.Employee, demo);
+        var ivan = AddEmployee("ivan", "Иван Кузнецов", password, EmployeeRoles.Employee, demo);
+        var maria = AddEmployee("maria", "Мария Соколова", password, EmployeeRoles.Employee, demo);
 
         var portal = new Project { Code = "PORTAL", Name = "Портал сотрудников", IsActive = true };
         var support = new Project { Code = "HELP", Name = "Служба поддержки", IsActive = true };
@@ -96,7 +104,7 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
         await db.SaveChangesAsync();
     }
 
-    private async Task SeedExpandedDemoAsync(Employee owner)
+    private async Task SeedExpandedDemoAsync(Employee owner, string password, bool demo)
     {
         var people = new (string Login, string Name, string Avatar)[]
         {
@@ -108,7 +116,7 @@ internal sealed class DatabaseBootstrap(TrackerDb db, IPasswordHasher<Employee> 
         var employees = new List<Employee> { owner };
         foreach (var person in people.Where(person => !usedLogins.Contains(person.Login)))
         {
-            var employee = AddEmployee(person.Login, person.Name, DemoEmployeePassword, EmployeeRoles.Employee, true);
+            var employee = AddEmployee(person.Login, person.Name, password, EmployeeRoles.Employee, demo);
             employee.Avatar = person.Avatar;
             employees.Add(employee);
         }

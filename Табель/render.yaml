@@ -1,8 +1,0 @@
-services:
-  - type: web
-    name: norbit-timetracker
-    runtime: docker
-    plan: free
-    rootDir: Табель
-    dockerfilePath: ./Dockerfile
-    healthCheckPath: /health
