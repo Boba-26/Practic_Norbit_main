@@ -1,8 +1,11 @@
 using System.Globalization;
 using System.Net;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.WebUtilities;
 using TimeTracker.Api.Data;
 
 namespace TimeTracker.Api.Services;
@@ -12,13 +15,22 @@ internal sealed class EmployeeSession(TrackerDb db, IHostEnvironment environment
     : CookieAuthenticationEvents
 {
     private const string SessionClaim = "worklog_session";
+    internal static readonly TimeSpan Lifetime = TimeSpan.FromHours(8);
 
     public override async Task ValidatePrincipal(CookieValidatePrincipalContext context)
     {
         var id = GetEmployeeId(context.Principal);
-        var key = context.Principal?.FindFirstValue(SessionClaim);
-        var employee = await db.Employees.AsNoTracking().SingleOrDefaultAsync(
-            item => item.Id == id && item.SessionKey == key, context.HttpContext.RequestAborted);
+        var token = GetToken(context.Principal);
+        if (token is null)
+        {
+            context.RejectPrincipal();
+            return;
+        }
+        var digest = HashToken(token);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var employee = await db.EmployeeSessions.AsNoTracking().Where(session =>
+            session.TokenHash == digest && session.EmployeeId == id && session.ExpiresAtUnix > now)
+            .Select(session => session.Employee).SingleOrDefaultAsync(context.HttpContext.RequestAborted);
 
         if (employee is null || !CanSignIn(employee, context.HttpContext))
         {
@@ -27,7 +39,7 @@ internal sealed class EmployeeSession(TrackerDb db, IHostEnvironment environment
         }
 
         // Роль из старой cookie не используется после её смены в базе.
-        context.ReplacePrincipal(CreatePrincipal(employee));
+        context.ReplacePrincipal(CreatePrincipal(employee, token));
     }
 
     public override Task RedirectToLogin(Microsoft.AspNetCore.Authentication.RedirectContext<CookieAuthenticationOptions> context)
@@ -55,12 +67,20 @@ internal sealed class EmployeeSession(TrackerDb db, IHostEnvironment environment
         int.TryParse(user?.FindFirstValue(ClaimTypes.NameIdentifier), NumberStyles.None,
             CultureInfo.InvariantCulture, out var id) ? id : 0;
 
-    internal static ClaimsPrincipal CreatePrincipal(Employee employee) => new(new ClaimsIdentity(
+    internal static string CreateToken() => WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+
+    internal static string HashToken(string token) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
+    internal static string? GetToken(ClaimsPrincipal? user) =>
+        user?.FindFirstValue(SessionClaim) is { Length: 43 } token ? token : null;
+
+    internal static ClaimsPrincipal CreatePrincipal(Employee employee, string token) => new(new ClaimsIdentity(
         [
             new(ClaimTypes.NameIdentifier, employee.Id.ToString(CultureInfo.InvariantCulture)),
             new(ClaimTypes.Name, employee.Name),
             new(ClaimTypes.Role, employee.Role),
-            new(SessionClaim, employee.SessionKey)
+            new(SessionClaim, token)
         ], CookieAuthenticationDefaults.AuthenticationScheme));
 
     private static bool IsLoopback(IPAddress? address) => address is not null &&

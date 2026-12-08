@@ -17,6 +17,7 @@ builder.Services.AddScoped<TimeJournal>();
 builder.Services.AddScoped<EmployeeSession>();
 builder.Services.AddScoped<DatabaseBootstrap>();
 builder.Services.AddScoped<IPasswordHasher<Employee>, PasswordHasher<Employee>>();
+builder.Services.Configure<PasswordHasherOptions>(options => options.IterationCount = 220_000);
 builder.Services.AddProblemDetails();
 builder.Services.AddControllers();
 builder.Services.AddHealthChecks();
@@ -29,7 +30,8 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     options.Cookie.SecurePolicy = builder.Environment.IsProduction()
         && builder.Configuration.GetValue("Security:RequireHttps", true)
         ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
-    options.ExpireTimeSpan = TimeSpan.FromHours(8);
+    options.ExpireTimeSpan = EmployeeSession.Lifetime;
+    options.SlidingExpiration = false;
     options.EventsType = typeof(EmployeeSession);
 });
 builder.Services.AddAuthorization();

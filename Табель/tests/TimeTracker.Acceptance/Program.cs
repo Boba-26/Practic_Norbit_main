@@ -5,7 +5,8 @@ using System.Text.Json;
 
 var baseUrl = args.FirstOrDefault() ?? "http://localhost:5187";
 // Разные контейнеры cookie имитируют двух сотрудников и анонимного посетителя.
-using var first = Connect();
+var firstCookies = new CookieContainer();
+using var first = Connect(firstCookies);
 using var second = Connect();
 using var guest = Connect();
 using var owner = Connect();
@@ -35,14 +36,14 @@ var grant = new { isAdministrator = true };
 var revoke = new { isAdministrator = false };
 await Send(first, "GET", "employees", 403);
 await Send(first, "POST", "employees", 403, new { login = key, password = "Local-acceptance-2026!" });
-await Send(guest, "GET", secondCredentials, 401);
-await Send(first, "GET", secondCredentials, 403);
+await Send(guest, "GET", secondCredentials, 404);
+await Send(first, "GET", secondCredentials, 404);
 await Send(first, "GET", $"employees/{secondId}/activity?date={day}", 403);
 await Send(first, "PUT", firstRole, 403, grant);
 await Send(first, "POST", "projects", 403, new { name = "Портал", code = key, isActive = true });
 Check(ownerProfile.GetProperty("role").GetString() == "owner", "Главный администратор создан");
 await Send(owner, "DELETE", $"employees/{Id(ownerProfile)}", 409);
-await Send(owner, "GET", $"employees/{Id(ownerProfile)}/credentials", 403);
+await Send(owner, "GET", $"employees/{Id(ownerProfile)}/credentials", 404);
 await Send(owner, "PUT", $"employees/{Id(ownerProfile)}/administrator", 409, revoke);
 await Send(owner, "PUT", firstRole, 200, grant);
 var directory = await Send(first, "GET", "employees", 200);
@@ -52,12 +53,8 @@ foreach (var person in directory.EnumerateArray())
     Check(!person.EnumerateObject().Any(field => field.Name.Contains("password", StringComparison.OrdinalIgnoreCase)),
         "В списке нет паролей, хешей и шифртекста");
 }
-var loginDetails = await Send(first, "GET", secondCredentials, 200);
-Check(loginDetails.GetProperty("login").GetString() == "b" + key
-    && loginDetails.GetProperty("password").GetString() == "Local-acceptance-2026!", "Данные для входа совпадают с выданными");
 await Send(first, "PUT", secondRole, 200, grant);
-await Send(first, "GET", secondCredentials, 403);
-await Send(owner, "GET", secondCredentials, 200);
+await Send(owner, "GET", secondCredentials, 404);
 await Send(second, "GET", "employees", 200);
 await Send(second, "PUT", firstRole, 403, revoke);
 await Send(owner, "PUT", secondRole, 200, revoke);
@@ -266,7 +263,6 @@ Check(activity.GetProperty("start").GetString() == "2026-09-21"
     && activity.GetProperty("end").GetString() == "2026-12-13", "Границы календаря");
 var dateActivity = activityDays.EnumerateArray().Single(item => item.GetProperty("date").GetString() == day);
 CheckStatus(dateActivity, 24, "above");
-await Send(first, "GET", secondCredentials, 200);
 await Send(second, "GET", "sessions/current", 200);
 await Send(first, "DELETE", $"employees/{secondId}", 204);
 var freedTask = await Send(first, "GET", $"tasks/{secondTask}", 200);
@@ -347,13 +343,23 @@ using (var multipart = new MultipartFormDataContent())
     await Send(first, "DELETE", $"time-entries/{Id(fileEntry)}", 204);
     await Send(first, "GET", downloadPath, 404);
 }
+using var parallelSession = Connect();
+await Send(parallelSession, "POST", "sessions", 200, new { login = "a" + key, password = "Local-acceptance-2026!" });
+var endpoint = new Uri(baseUrl);
+var oldSessionCookies = new CookieContainer();
+oldSessionCookies.SetCookies(endpoint, firstCookies.GetCookieHeader(endpoint));
+using var oldSession = Connect(oldSessionCookies);
+await Send(oldSession, "GET", "sessions/current", 200);
 await Send(first, "DELETE", "sessions/current", 204);
 await Send(first, "GET", "sessions/current", 401);
+await Send(oldSession, "GET", "sessions/current", 401);
+await Send(parallelSession, "GET", "sessions/current", 200);
 
 using var swagger = await guest.GetAsync("/swagger/v1/swagger.json");
 swagger.EnsureSuccessStatusCode();
 var openApi = await swagger.Content.ReadFromJsonAsync<JsonElement>();
 var paths = openApi.GetProperty("paths");
+Check(!paths.TryGetProperty("/api/v1/employees/{id}/credentials", out _), "API просмотра паролей отсутствует");
 var weekOperation = paths.GetProperty("/api/v1/" + weekPath).GetProperty("get");
 Check(weekOperation.TryGetProperty("summary", out _), "Swagger содержит описание недельного календаря");
 Check(weekOperation.GetProperty("responses").TryGetProperty("400", out _),
@@ -365,9 +371,9 @@ foreach (var route in new[] { "projects", "tasks", "time-entries", "employees", 
 }
 Console.WriteLine("Все HTTP-проверки пройдены.");
 
-HttpClient Connect() => new(new HttpClientHandler
+HttpClient Connect(CookieContainer? cookies = null) => new(new HttpClientHandler
 {
-    CookieContainer = new CookieContainer(),
+    CookieContainer = cookies ?? new CookieContainer(),
     AllowAutoRedirect = false,
 })
 {

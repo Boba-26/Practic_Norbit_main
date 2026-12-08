@@ -53,9 +53,6 @@ public sealed record EmployeeView(int Id, string Login, string Name, string Role
 /// <summary>Строка справочника действующих сотрудников.</summary>
 public sealed record EmployeeDirectoryItem(int Id, string Login, string Name, string Role, string Avatar, bool IsEnabled);
 
-/// <summary>Данные для входа в аккаунт сотрудника.</summary>
-public sealed record EmployeeLoginDetails(string Login, string? Password);
-
 public sealed record ProjectView(int Id, string Name, string Code, bool IsActive)
 {
     public static readonly Expression<Func<Project, ProjectView>> Select =

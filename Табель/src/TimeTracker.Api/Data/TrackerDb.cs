@@ -7,6 +7,7 @@ public sealed class TrackerDb(DbContextOptions<TrackerDb> options) : DbContext(o
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<WorkTask> Tasks => Set<WorkTask>();
     public DbSet<Employee> Employees => Set<Employee>();
+    public DbSet<EmployeeSessionRecord> EmployeeSessions => Set<EmployeeSessionRecord>();
     public DbSet<TimeEntry> TimeEntries => Set<TimeEntry>();
     public DbSet<EntryAttachment> EntryAttachments => Set<EntryAttachment>();
 
@@ -14,6 +15,10 @@ public sealed class TrackerDb(DbContextOptions<TrackerDb> options) : DbContext(o
     {
         model.Entity<Project>().HasIndex(project => project.Code).IsUnique().HasFilter("IsDeleted = 0");
         model.Entity<Employee>().HasIndex(employee => employee.Login).IsUnique().HasFilter("IsEnabled = 1");
+        model.Entity<EmployeeSessionRecord>().HasKey(session => session.TokenHash);
+        model.Entity<EmployeeSessionRecord>().HasOne(session => session.Employee).WithMany()
+            .HasForeignKey(session => session.EmployeeId).OnDelete(DeleteBehavior.Cascade);
+        model.Entity<EmployeeSessionRecord>().HasIndex(session => session.ExpiresAtUnix);
         model.Entity<WorkTask>().HasOne(task => task.Project).WithMany()
             .HasForeignKey(task => task.ProjectId).OnDelete(DeleteBehavior.Restrict);
         model.Entity<WorkTask>().HasOne(task => task.AssignedEmployee).WithMany()
@@ -76,15 +81,20 @@ public sealed class Employee
     public required string Name { get; set; }
     public string PasswordHash { get; set; } = "";
     public string Role { get; set; } = EmployeeRoles.Employee;
-    public string SessionKey { get; set; } = Guid.NewGuid().ToString("N");
     public bool IsDemo { get; set; }
     public bool IsEnabled { get; set; } = true;
     public string Avatar { get; set; } = "initials";
-    public bool HasCustomPassword { get; set; }
-    public string? ProtectedPassword { get; set; }
     public bool ExpandedDemoSeeded { get; set; }
     public bool FreeDemoTasksSeeded { get; set; }
     public bool DemoJournalChecked { get; set; }
+}
+
+public sealed class EmployeeSessionRecord
+{
+    public required string TokenHash { get; init; }
+    public int EmployeeId { get; init; }
+    public Employee Employee { get; init; } = null!;
+    public long ExpiresAtUnix { get; init; }
 }
 
 public sealed class TimeEntry

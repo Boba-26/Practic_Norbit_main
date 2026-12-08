@@ -34,7 +34,6 @@ const activity = ref(null)
 const activityLoading = ref(false)
 const entryFiles = ref([])
 const entryTaskSearch = ref('')
-const savedCredentials = ref(null)
 const attachments = ref(null)
 const reviewEntries = ref(null)
 const taskFilter = ref('active')
@@ -111,8 +110,6 @@ const modalTitle = computed(() => {
   if (current.kind === 'activity') return 'Активность · ' + current.item.name
   if (current.kind === 'attachments') return 'Вложения проводки'
   if (current.kind === 'review') return 'Проверка задачи'
-  if (savedCredentials.value) return 'Учётные данные сотрудника'
-  if (current.kind === 'credentials') return 'Данные для входа · ' + current.item.name
   if (current.removing) return current.kind === 'employee' ? 'Убрать сотрудника' : 'Подтвердите удаление'
   if (current.kind === 'assignment') return kinds.assignment.newTitle
   return current.item ? 'Редактирование' : kinds[current.kind].newTitle
@@ -454,7 +451,7 @@ async function openActivity(person) {
   }
 }
 
-function canShowCredentials(person) {
+function canRemoveEmployee(person) {
   return person.role === 'employee' || (isOwner.value && person.role === 'administrator')
 }
 
@@ -491,21 +488,6 @@ async function finishReview(accepted) {
   }
 }
 
-async function openCredentials(person) {
-  formError.value = ''
-  savedCredentials.value = null
-  modal.value = { kind: 'credentials', item: person }
-  const opened = modal.value
-  await nextTick()
-  dialog.value.showModal()
-  try {
-    const result = await api('employees/' + person.id + '/credentials')
-    if (modal.value === opened) savedCredentials.value = result
-  } catch (failure) {
-    if (modal.value === opened) handleError(failure, formError)
-  }
-}
-
 async function openAttachments(item) {
   formError.value = ''
   attachments.value = null
@@ -524,13 +506,12 @@ async function openAttachments(item) {
 function closeForm() {
   form.value = {}
   entryFiles.value = []
-  savedCredentials.value = null
   reviewEntries.value = null
   modal.value = null
 }
 
 async function save() {
-  if (savedCredentials.value || !kinds[modal.value?.kind]) return
+  if (!kinds[modal.value?.kind]) return
   const { kind, item, removing } = modal.value
   let path = kinds[kind].path + (item ? '/' + item.id : '') + (kinds[kind].suffix ?? '')
   formError.value = ''
@@ -563,15 +544,9 @@ async function save() {
     const method = removing ? 'DELETE' : (item || kind === 'profile') ? 'PUT' : 'POST'
     const result = await api(path, method, payload)
     if (kind === 'profile') employee.value = result
-    if (!removing && kind === 'employee') {
-      savedCredentials.value = { login: result.login, password: payload.password }
-      form.value = {}
-      await refresh()
-      return
-    }
     dialog.value.close()
     message.value = removing ? (kind === 'employee' ? 'Сотрудник удалён из списка.' : 'Запись удалена.')
-      : 'Изменения сохранены.'
+      : kind === 'employee' ? 'Создан аккаунт «' + result.login + '».' : 'Изменения сохранены.'
     if (removing && kind === 'entry' && rows.value.length === 1 && page.value > 1) page.value--
     await refresh()
   } catch (failure) {
@@ -730,8 +705,7 @@ async function save() {
                       @click="performAction('employees/' + person.id + '/administrator', 'Права администратора выданы.', { isAdministrator: true })">Сделать администратором</button>
                     <button v-else-if="isOwner" class="delete-link" :disabled="busy"
                       @click="performAction('employees/' + person.id + '/administrator', 'Права администратора отозваны.', { isAdministrator: false })">Снять права</button>
-                    <button v-if="canShowCredentials(person)" :disabled="busy" @click="openCredentials(person)">Показать данные для входа</button>
-                    <button v-if="canShowCredentials(person)"
+                    <button v-if="canRemoveEmployee(person)"
                       class="delete-link" :disabled="busy" @click="openForm('employee', person, true)">Убрать</button>
                     </div>
                     </details>
@@ -803,16 +777,7 @@ async function save() {
         <h2 id="modal-heading">{{ modalTitle }}</h2>
         <button type="button" class="link-button" aria-label="Закрыть" :disabled="busy" @click="dialog.close()">✕</button>
       </div>
-      <template v-if="savedCredentials">
-        <label>Логин <input :value="savedCredentials.login" readonly></label>
-        <label v-if="savedCredentials.password">Пароль <input :value="savedCredentials.password" readonly autocomplete="off"></label>
-        <p v-else>У этого аккаунта сохранён только хеш пароля. Исходный пароль недоступен.</p>
-        <div class="dialog-actions"><button type="button" class="primary" :disabled="busy" @click="dialog.close()">Готово</button></div>
-      </template>
-      <template v-else-if="modal.kind === 'credentials'">
-        <p v-if="!formError" role="status">Загружаем данные для входа…</p>
-      </template>
-      <template v-else-if="modal.kind === 'attachments'">
+      <template v-if="modal.kind === 'attachments'">
         <p v-if="!attachments && !formError" role="status">Загружаем файлы…</p>
         <ul v-else-if="attachments?.length" class="file-list">
           <li v-for="file in attachments" :key="file.id">
@@ -941,7 +906,7 @@ async function save() {
         <label class="checkbox"><input v-model="form.isActive" type="checkbox"> Активная запись</label>
       </template>
       <p v-if="formError" class="notice danger" role="alert">{{ formError }}</p>
-      <div v-if="!savedCredentials && kinds[modal.kind]" class="dialog-actions">
+      <div v-if="kinds[modal.kind]" class="dialog-actions">
         <button type="button" :disabled="busy" :autofocus="modal.removing" @click="dialog.close()">Отмена</button>
         <button :class="modal.removing ? 'destructive' : 'primary'"
           :disabled="busy || (!modal.removing && ((!modal.item && modal.kind === 'entry' && !activeTasks.length) ||

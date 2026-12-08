@@ -25,14 +25,44 @@ public sealed class SessionsController(TrackerDb db, IPasswordHasher<Employee> h
     {
         var login = input.Login.ToLowerInvariant();
         var employee = await db.Employees.SingleOrDefaultAsync(item => item.Login == login && item.IsEnabled, ct);
-        if (employee is null || !HttpContext.RequestServices.GetRequiredService<EmployeeSession>().CanSignIn(employee, HttpContext)
-            || hasher.VerifyHashedPassword(employee, employee.PasswordHash, input.Password)
-            == PasswordVerificationResult.Failed)
+        if (employee is null || !HttpContext.RequestServices.GetRequiredService<EmployeeSession>().CanSignIn(employee, HttpContext))
         {
             return Problem(statusCode: 401, title: "Неверный логин или пароль.");
         }
 
-        await HttpContext.SignInAsync(EmployeeSession.CreatePrincipal(employee));
+        var verification = hasher.VerifyHashedPassword(employee, employee.PasswordHash, input.Password);
+        if (verification == PasswordVerificationResult.Failed)
+        {
+            return Problem(statusCode: 401, title: "Неверный логин или пароль.");
+        }
+        var updatedHash = verification == PasswordVerificationResult.SuccessRehashNeeded
+            ? hasher.HashPassword(employee, input.Password) : null;
+        var token = EmployeeSession.CreateToken();
+        var now = DateTimeOffset.UtcNow;
+        var expires = now.Add(EmployeeSession.Lifetime);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        if (!await db.Employees.AnyAsync(item => item.Id == employee.Id && item.IsEnabled, ct))
+        {
+            return Problem(statusCode: 401, title: "Неверный логин или пароль.");
+        }
+        if (updatedHash is not null) employee.PasswordHash = updatedHash;
+        var nowUnix = now.ToUnixTimeSeconds();
+        await db.EmployeeSessions.Where(session => session.ExpiresAtUnix <= nowUnix).ExecuteDeleteAsync(ct);
+        if (EmployeeSession.GetToken(User) is { } previousToken)
+        {
+            var previousHash = EmployeeSession.HashToken(previousToken);
+            await db.EmployeeSessions.Where(session => session.TokenHash == previousHash).ExecuteDeleteAsync(ct);
+        }
+        db.EmployeeSessions.Add(new EmployeeSessionRecord
+        {
+            TokenHash = EmployeeSession.HashToken(token),
+            EmployeeId = employee.Id,
+            ExpiresAtUnix = expires.ToUnixTimeSeconds()
+        });
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        await HttpContext.SignInAsync(EmployeeSession.CreatePrincipal(employee, token),
+            new AuthenticationProperties { IssuedUtc = now, ExpiresUtc = expires });
         return EmployeeView.From(employee);
     }
 
@@ -69,8 +99,13 @@ public sealed class SessionsController(TrackerDb db, IPasswordHasher<Employee> h
     /// <summary>Завершить текущую сессию.</summary>
     [HttpDelete("current")]
     [ProducesResponseType(204)]
-    public async Task<IActionResult> Delete()
+    public async Task<IActionResult> Delete(CancellationToken ct)
     {
+        if (EmployeeSession.GetToken(User) is { } token)
+        {
+            var digest = EmployeeSession.HashToken(token);
+            await db.EmployeeSessions.Where(session => session.TokenHash == digest).ExecuteDeleteAsync(ct);
+        }
         await HttpContext.SignOutAsync();
         return NoContent();
     }
