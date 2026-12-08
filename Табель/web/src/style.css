@@ -86,6 +86,10 @@ button:not(:disabled):hover { filter: brightness(.96); }
 .nav-icon { font-size: 1.05rem; }
 .profile { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .profile strong { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9rem; }
+.profile-identity { display: grid; min-width: 0; gap: 2px; }
+.profile-identity small { color: var(--muted); font-size: .72rem; }
+.catalog-filter { padding: 0 16px 13px; }
+.catalog-filter label { display: inline-grid; gap: 5px; }
 .avatar { display: grid; place-items: center; flex: 0 0 31px; height: 31px; border-radius: 50%; background: var(--soft); color: var(--indigo); font-size: .75rem; font-weight: 750; }
 .workspace { min-width: 0; }
 .content, .workspace-footer { width: min(1120px, calc(100% - 48px)); margin-inline: auto; }
@@ -197,6 +201,8 @@ dialog form { display: grid; gap: 14px; }
   .masthead nav button { min-width: 0; }
   .masthead .nav-icon { display: none; }
   .profile .avatar { display: none; }
+  .profile-identity small { display: none; }
+  .masthead nav button { font-size: .8rem; }
   .date-control input { width: 132px; }
   .date-control .link-button { padding-inline: 5px; }
   .week-hours > span { display: none; }

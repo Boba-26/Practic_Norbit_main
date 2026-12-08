@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using TimeTracker.Api.Data;
+using TimeTracker.Api.Services;
 
 namespace TimeTracker.Api.Controllers;
 
@@ -31,6 +32,8 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
     /// <response code="201">Запись создана.</response>
     /// <response code="409">Выбранный проект был удалён.</response>
     [HttpPost]
+    [Authorize(Roles = EmployeeRoles.Administrators)]
+    [ProducesResponseType(403)]
     [ProducesResponseType(typeof(TaskView), 201)]
     [ProducesResponseType(400)]
     [ProducesResponseType(404)]
@@ -42,7 +45,16 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
             return Problem(statusCode: 404, title: "Проект не найден.");
         }
 
-        var entity = new WorkTask { Name = input.Name.Trim(), ProjectId = input.ProjectId, IsActive = input.IsActive!.Value };
+        if (!await AssigneeExists(input.AssignedEmployeeId, ct))
+        {
+            return Problem(statusCode: 404, title: "Исполнитель не найден.");
+        }
+
+        var entity = new WorkTask
+        {
+            Name = input.Name.Trim(), ProjectId = input.ProjectId, IsActive = input.IsActive!.Value,
+            AssignedEmployeeId = input.AssignedEmployeeId
+        };
         db.Tasks.Add(entity);
         if (!await Save(ct))
         {
@@ -56,12 +68,15 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
     /// <response code="404">Запись не найдена.</response>
     /// <response code="409">Выбранный проект был удалён.</response>
     [HttpPut("{id:int}")]
+    [Authorize(Roles = EmployeeRoles.Administrators)]
+    [ProducesResponseType(403)]
     [ProducesResponseType(typeof(TaskView), 200)]
     [ProducesResponseType(400)]
     [ProducesResponseType(404)]
     [ProducesResponseType(409)]
     public async Task<ActionResult<TaskView>> Update(int id, TaskInput input, CancellationToken ct)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var entity = await db.Tasks.FindAsync([id], ct);
         if (entity is null)
         {
@@ -73,6 +88,17 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
             return Problem(statusCode: 404, title: "Проект не найден.");
         }
 
+        if (!await AssigneeExists(input.AssignedEmployeeId, ct))
+        {
+            return Problem(statusCode: 404, title: "Исполнитель не найден.");
+        }
+
+        if (entity.AssignedEmployeeId != input.AssignedEmployeeId ||
+            (input.IsActive == true && entity.WorkflowState == TaskStates.Accepted))
+        {
+            entity.WorkflowState = TaskStates.Open;
+        }
+        entity.AssignedEmployeeId = input.AssignedEmployeeId;
         entity.Name = input.Name.Trim();
         entity.ProjectId = input.ProjectId;
         entity.IsActive = input.IsActive!.Value;
@@ -81,12 +107,73 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
             return Problem(statusCode: 409, title: "Выбранный проект был удалён.");
         }
 
-        return (await FindView(id, ct))!;
+        var result = (await FindView(id, ct))!;
+        await transaction.CommitAsync(ct);
+        return result;
+    }
+
+    /// <summary>Передать свою активную задачу на приёмку.</summary>
+    [HttpPut("{id:int}/submission")]
+    [ProducesResponseType(typeof(TaskView), 200)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
+    public async Task<ActionResult<TaskView>> Submit(int id, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var task = await db.Tasks.FindAsync([id], ct);
+        if (task is null)
+        {
+            return NotFound();
+        }
+        if (task.AssignedEmployeeId != EmployeeSession.GetEmployeeId(User))
+        {
+            return Forbid();
+        }
+        if (!task.IsActive || task.WorkflowState != TaskStates.Open)
+        {
+            return Problem(statusCode: 409, title: "На приёмку можно передать только активную задачу в работе.");
+        }
+
+        task.WorkflowState = TaskStates.Submitted;
+        await db.SaveChangesAsync(ct);
+        var result = (await FindView(id, ct))!;
+        await transaction.CommitAsync(ct);
+        return result;
+    }
+
+    /// <summary>Принять задачу и убрать её из списка активных.</summary>
+    [HttpPut("{id:int}/acceptance"), Authorize(Roles = EmployeeRoles.Administrators)]
+    [ProducesResponseType(typeof(TaskView), 200)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
+    public async Task<ActionResult<TaskView>> Accept(int id, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var task = await db.Tasks.FindAsync([id], ct);
+        if (task is null)
+        {
+            return NotFound();
+        }
+        if (task.WorkflowState != TaskStates.Submitted)
+        {
+            return Problem(statusCode: 409, title: "Сначала исполнитель должен передать задачу на приёмку.");
+        }
+
+        task.WorkflowState = TaskStates.Accepted;
+        task.IsActive = false;
+        await db.SaveChangesAsync(ct);
+        var result = (await FindView(id, ct))!;
+        await transaction.CommitAsync(ct);
+        return result;
     }
 
     /// <summary>Удалить запись справочника без связанных записей.</summary>
     /// <response code="409">Задача используется в проводках. Её можно сделать неактивной.</response>
     [HttpDelete("{id:int}")]
+    [Authorize(Roles = EmployeeRoles.Administrators)]
+    [ProducesResponseType(403)]
     [ProducesResponseType(204)]
     [ProducesResponseType(404)]
     [ProducesResponseType(409)]
@@ -118,6 +205,9 @@ public sealed class TasksController(TrackerDb db) : ControllerBase
 
     private Task<TaskView?> FindView(int id, CancellationToken ct) =>
         db.Tasks.AsNoTracking().Where(entity => entity.Id == id).Select(TaskView.Select).SingleOrDefaultAsync(ct);
+
+    private Task<bool> AssigneeExists(int? id, CancellationToken ct) =>
+        id is null ? Task.FromResult(true) : db.Employees.AnyAsync(item => item.Id == id, ct);
 
     private async Task<bool> Save(CancellationToken ct)
     {

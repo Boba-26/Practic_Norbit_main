@@ -1,12 +1,11 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using TimeTracker.Api.Data;
+using TimeTracker.Api.Services;
 
 namespace TimeTracker.Api.Controllers;
 
@@ -26,17 +25,15 @@ public sealed class SessionsController(TrackerDb db, IPasswordHasher<Employee> h
     {
         var login = input.Login.ToLowerInvariant();
         var employee = await db.Employees.SingleOrDefaultAsync(item => item.Login == login, ct);
-        if (employee is null || hasher.VerifyHashedPassword(employee, employee.PasswordHash, input.Password)
+        if (employee is null || !HttpContext.RequestServices.GetRequiredService<EmployeeSession>().CanSignIn(employee, HttpContext)
+            || hasher.VerifyHashedPassword(employee, employee.PasswordHash, input.Password)
             == PasswordVerificationResult.Failed)
         {
             return Problem(statusCode: 401, title: "Неверный логин или пароль.");
         }
 
-        var identity = new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, employee.Id.ToString()), new Claim(ClaimTypes.Name, employee.Name)],
-            CookieAuthenticationDefaults.AuthenticationScheme);
-        await HttpContext.SignInAsync(new ClaimsPrincipal(identity));
-        return new EmployeeView(employee.Id, employee.Login, employee.Name);
+        await HttpContext.SignInAsync(EmployeeSession.CreatePrincipal(employee));
+        return EmployeeView.From(employee);
     }
 
     /// <summary>Получить профиль текущего сотрудника.</summary>
@@ -45,8 +42,8 @@ public sealed class SessionsController(TrackerDb db, IPasswordHasher<Employee> h
     [ProducesResponseType(401)]
     public async Task<ActionResult<EmployeeView>> Current(CancellationToken ct)
     {
-        var employee = await db.Employees.FindAsync([int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!)], ct);
-        return employee is null ? Unauthorized() : new EmployeeView(employee.Id, employee.Login, employee.Name);
+        var employee = await db.Employees.FindAsync([EmployeeSession.GetEmployeeId(User)], ct);
+        return employee is null ? Unauthorized() : EmployeeView.From(employee);
     }
 
     /// <summary>Завершить текущую сессию.</summary>

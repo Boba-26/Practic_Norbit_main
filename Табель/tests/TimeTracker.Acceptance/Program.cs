@@ -8,6 +8,7 @@ var baseUrl = args.FirstOrDefault() ?? "http://localhost:5187";
 using var first = Connect();
 using var second = Connect();
 using var guest = Connect();
+using var owner = Connect();
 var key = Guid.NewGuid().ToString("N")[..10];
 const string day = "2026-12-08";
 const string month = "2026-12";
@@ -23,7 +24,25 @@ await Send(guest, "GET", $"{weekPath}?date={day}", 401);
 await Send(first, "POST", "sessions", 401, new { login = key, password = "wrong" });
 await SignIn(first, "a" + key);
 await SignIn(second, "b" + key);
-await Send(first, "GET", "sessions/current", 200);
+var firstId = Id(await Send(first, "GET", "sessions/current", 200));
+var secondId = Id(await Send(second, "GET", "sessions/current", 200));
+var firstRole = $"employees/{firstId}/administrator";
+var secondRole = $"employees/{secondId}/administrator";
+var grant = new { isAdministrator = true };
+var revoke = new { isAdministrator = false };
+await Send(first, "GET", "employees", 403);
+await Send(first, "PUT", firstRole, 403, grant);
+await Send(first, "POST", "projects", 403, new { name = "Портал", code = key, isActive = true });
+var ownerProfile = await Send(owner, "POST", "sessions", 200, new { login = "admin", password = "admin" });
+Check(ownerProfile.GetProperty("role").GetString() == "owner", "Главный администратор создан");
+await Send(owner, "PUT", $"employees/{Id(ownerProfile)}/administrator", 409, revoke);
+await Send(owner, "PUT", firstRole, 200, grant);
+await Send(first, "GET", "employees", 200);
+await Send(first, "PUT", secondRole, 200, grant);
+await Send(second, "GET", "employees", 200);
+await Send(second, "PUT", firstRole, 403, revoke);
+await Send(owner, "PUT", secondRole, 200, revoke);
+await Send(second, "GET", "employees", 403);
 foreach (var query in new[] { "", "?date=", "?date=08.12.2026", "?date=2026-02-29", "?date=2026-12-08T12:00:00", "?date=9999-12-31" })
 {
     await Send(first, "GET", weekPath + query, 400);
@@ -158,6 +177,21 @@ CheckStatus(afterDelete[1], 16, "above");
 var disposableProject = Id(await Send(first, "POST", "projects", 201, new { name = "Архив", code = "X" + key, isActive = false }));
 var disposableTask = Id(await Send(first, "POST", "tasks", 201, new { name = "Архив", projectId = disposableProject, isActive = false }));
 await Send(first, "DELETE", $"tasks/{disposableTask}", 204);
+var assigned = Id(await Send(first, "POST", "tasks", 201, new
+{
+    name = "Задача на приёмку", projectId = otherProject, isActive = true, assignedEmployeeId = secondId,
+}));
+var assignedPath = $"tasks/{assigned}";
+await Send(first, "PUT", assignedPath + "/submission", 403);
+await Send(first, "PUT", assignedPath + "/acceptance", 409);
+await Send(second, "PUT", assignedPath + "/acceptance", 403);
+var submitted = await Send(second, "PUT", assignedPath + "/submission", 200);
+Check(submitted.GetProperty("workflowState").GetString() == "submitted", "Исполнитель передал задачу на приёмку");
+var accepted = await Send(first, "PUT", assignedPath + "/acceptance", 200);
+Check(!accepted.GetProperty("isActive").GetBoolean() && accepted.GetProperty("workflowState").GetString() == "accepted",
+    "Приёмка закрывает задачу для новых списаний");
+await Send(second, "POST", "time-entries", 409, Entry(assigned, 1, "2026-12-11"));
+await Send(first, "DELETE", assignedPath, 204);
 await Send(first, "DELETE", $"projects/{disposableProject}", 204);
 await Send(first, "DELETE", "sessions/current", 204);
 await Send(first, "GET", "sessions/current", 401);

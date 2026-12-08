@@ -15,6 +15,8 @@ public sealed class TrackerDb(DbContextOptions<TrackerDb> options) : DbContext(o
         model.Entity<Employee>().HasIndex(employee => employee.Login).IsUnique();
         model.Entity<WorkTask>().HasOne(task => task.Project).WithMany()
             .HasForeignKey(task => task.ProjectId).OnDelete(DeleteBehavior.Restrict);
+        model.Entity<WorkTask>().HasOne(task => task.AssignedEmployee).WithMany()
+            .HasForeignKey(task => task.AssignedEmployeeId).OnDelete(DeleteBehavior.Restrict);
         model.Entity<TimeEntry>().HasOne(entry => entry.Task).WithMany()
             .HasForeignKey(entry => entry.TaskId).OnDelete(DeleteBehavior.Restrict);
         model.Entity<TimeEntry>().HasOne<Employee>().WithMany()
@@ -41,6 +43,24 @@ public sealed class WorkTask
     public int ProjectId { get; set; }
     public Project Project { get; set; } = null!;
     public bool IsActive { get; set; }
+    public int? AssignedEmployeeId { get; set; }
+    public Employee? AssignedEmployee { get; set; }
+    public string WorkflowState { get; set; } = TaskStates.Open;
+}
+
+public static class TaskStates
+{
+    public const string Open = "open";
+    public const string Submitted = "submitted";
+    public const string Accepted = "accepted";
+}
+
+public static class EmployeeRoles
+{
+    public const string Employee = "employee";
+    public const string Administrator = "administrator";
+    public const string Owner = "owner";
+    public const string Administrators = Administrator + "," + Owner;
 }
 
 public sealed class Employee
@@ -49,6 +69,9 @@ public sealed class Employee
     public required string Login { get; set; }
     public required string Name { get; set; }
     public string PasswordHash { get; set; } = "";
+    public string Role { get; set; } = EmployeeRoles.Employee;
+    public string SessionKey { get; set; } = Guid.NewGuid().ToString("N");
+    public bool IsDemo { get; set; }
 }
 
 public sealed class TimeEntry

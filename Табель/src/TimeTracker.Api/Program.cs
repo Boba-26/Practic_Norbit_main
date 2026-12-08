@@ -14,6 +14,8 @@ var database = builder.Configuration.GetConnectionString("TimeTracker")
     ?? "Data Source=timetracker.db;Foreign Keys=True";
 builder.Services.AddDbContext<TrackerDb>(options => options.UseSqlite(database));
 builder.Services.AddScoped<TimeJournal>();
+builder.Services.AddScoped<EmployeeSession>();
+builder.Services.AddScoped<DatabaseBootstrap>();
 builder.Services.AddScoped<IPasswordHasher<Employee>, PasswordHasher<Employee>>();
 builder.Services.AddProblemDetails();
 builder.Services.AddControllers();
@@ -28,16 +30,7 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         && builder.Configuration.GetValue("Security:RequireHttps", true)
         ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
     options.ExpireTimeSpan = TimeSpan.FromHours(8);
-    options.Events.OnRedirectToLogin = context =>
-    {
-        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-        return Task.CompletedTask;
-    };
-    options.Events.OnRedirectToAccessDenied = context =>
-    {
-        context.Response.StatusCode = StatusCodes.Status403Forbidden;
-        return Task.CompletedTask;
-    };
+    options.EventsType = typeof(EmployeeSession);
 });
 builder.Services.AddAuthorization();
 builder.Services.AddRateLimiter(options =>
@@ -63,7 +56,7 @@ builder.Services.AddSwaggerGen(options =>
 var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
-    await scope.ServiceProvider.GetRequiredService<TrackerDb>().Database.MigrateAsync();
+    await scope.ServiceProvider.GetRequiredService<DatabaseBootstrap>().InitializeAsync();
 }
 
 app.UseExceptionHandler();
@@ -71,7 +64,16 @@ app.UseStatusCodePages();
 app.UseSwagger();
 app.UseSwaggerUI();
 app.UseDefaultFiles();
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = context =>
+    {
+        if (context.File.Name == "index.html")
+        {
+            context.Context.Response.Headers.CacheControl = "no-cache";
+        }
+    }
+});
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();

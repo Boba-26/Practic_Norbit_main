@@ -31,6 +31,8 @@ public sealed class ProjectsController(TrackerDb db) : ControllerBase
     /// <response code="201">Запись создана.</response>
     /// <response code="409">Проект с таким кодом уже существует.</response>
     [HttpPost]
+    [Authorize(Roles = EmployeeRoles.Administrators)]
+    [ProducesResponseType(403)]
     [ProducesResponseType(typeof(ProjectView), 201)]
     [ProducesResponseType(400)]
     [ProducesResponseType(409)]
@@ -50,6 +52,8 @@ public sealed class ProjectsController(TrackerDb db) : ControllerBase
     /// <response code="404">Запись не найдена.</response>
     /// <response code="409">Проект с таким кодом уже существует.</response>
     [HttpPut("{id:int}")]
+    [Authorize(Roles = EmployeeRoles.Administrators)]
+    [ProducesResponseType(403)]
     [ProducesResponseType(typeof(ProjectView), 200)]
     [ProducesResponseType(400)]
     [ProducesResponseType(404)]
@@ -76,6 +80,8 @@ public sealed class ProjectsController(TrackerDb db) : ControllerBase
     /// <summary>Удалить запись справочника без связанных записей.</summary>
     /// <response code="409">Проект используется в задачах. Удалите или перенесите связанные задачи.</response>
     [HttpDelete("{id:int}")]
+    [Authorize(Roles = EmployeeRoles.Administrators)]
+    [ProducesResponseType(403)]
     [ProducesResponseType(204)]
     [ProducesResponseType(404)]
     [ProducesResponseType(409)]

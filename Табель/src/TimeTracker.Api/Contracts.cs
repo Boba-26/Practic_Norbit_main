@@ -19,7 +19,10 @@ public sealed record ProjectInput(
 public sealed record TaskInput(
     [Required, StringLength(160), SingleLine] string Name,
     [Range(1, int.MaxValue)] int ProjectId,
-    [Required] bool? IsActive);
+    [Required] bool? IsActive,
+    [Range(1, int.MaxValue)] int? AssignedEmployeeId = null);
+
+public sealed record AdministratorInput([Required] bool? IsAdministrator);
 
 public sealed record EntryInput(
     [Required] DateOnly? Date,
@@ -37,17 +40,26 @@ public sealed record SignInInput(
     [Required, StringLength(32)] string Login,
     [Required, StringLength(128)] string Password);
 
-public sealed record EmployeeView(int Id, string Login, string Name);
+public sealed record EmployeeView(int Id, string Login, string Name, string Role)
+{
+    public static readonly Expression<Func<Employee, EmployeeView>> Select =
+        employee => new(employee.Id, employee.Login, employee.Name, employee.Role);
+
+    public static EmployeeView From(Employee employee) =>
+        new(employee.Id, employee.Login, employee.Name, employee.Role);
+}
 public sealed record ProjectView(int Id, string Name, string Code, bool IsActive)
 {
     public static readonly Expression<Func<Project, ProjectView>> Select =
         project => new(project.Id, project.Name, project.Code, project.IsActive);
 }
 
-public sealed record TaskView(int Id, string Name, int ProjectId, string ProjectName, bool IsActive)
+public sealed record TaskView(int Id, string Name, int ProjectId, string ProjectName, bool IsActive,
+    int? AssignedEmployeeId, string? AssignedEmployeeName, string WorkflowState)
 {
     public static readonly Expression<Func<WorkTask, TaskView>> Select =
-        task => new(task.Id, task.Name, task.ProjectId, task.Project.Name, task.IsActive);
+        task => new(task.Id, task.Name, task.ProjectId, task.Project.Name, task.IsActive,
+            task.AssignedEmployeeId, task.AssignedEmployee == null ? null : task.AssignedEmployee.Name, task.WorkflowState);
 }
 
 public sealed record EntryView(int Id, DateOnly Date, decimal Hours, string Description,

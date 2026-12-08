@@ -22,6 +22,8 @@ const selectedMonth = ref(today.slice(0, 7))
 const page = ref(1)
 const projects = ref([])
 const tasks = ref([])
+const employees = ref([])
+const taskFilter = ref('active')
 const journal = ref(null)
 const week = ref(null)
 const weekLoading = ref(false)
@@ -42,6 +44,18 @@ const tabs = [
   { id: 'projects', name: 'Проекты', icon: '▤' },
   { id: 'tasks', name: 'Задачи', icon: '☷' },
 ]
+const isAdministrator = computed(() => ['owner', 'administrator'].includes(employee.value?.role))
+const isOwner = computed(() => employee.value?.role === 'owner')
+const navigation = computed(() => isAdministrator.value
+  ? [...tabs, { id: 'employees', name: 'Сотрудники', icon: '♙' }] : tabs)
+const roleLabels = { owner: 'Главный администратор', administrator: 'Администратор', employee: 'Сотрудник' }
+const visibleTasks = computed(() => tasks.value.filter(task => {
+  if (taskFilter.value === 'mine') return task.assignedEmployeeId === employee.value?.id
+  if (taskFilter.value === 'submitted') return task.workflowState === 'submitted'
+  if (taskFilter.value === 'inactive') return !task.isActive
+  return task.isActive
+}))
+const catalogRows = computed(() => tab.value === 'projects' ? projects.value : visibleTasks.value)
 const filters = [
   { id: 'day', name: 'День' }, { id: 'month', name: 'Месяц' }, { id: 'all', name: 'Всё время' },
 ]
@@ -73,6 +87,7 @@ const formatRowDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 
 const displayRowDate = value => formatRowDate.format(new Date(value + 'T12:00:00'))
 
 const heading = computed(() => {
+  if (tab.value === 'employees') return ['Сотрудники', 'Назначения и права доступа']
   if (tab.value === 'projects') return ['Проекты', 'Справочник проектов компании', 'project']
   if (tab.value === 'tasks') return ['Задачи', 'Справочник задач по проектам', 'task']
   return ['Журнал времени', '', 'entry']
@@ -97,6 +112,8 @@ function clearSession() {
   weekFailed.value = false
   projects.value = []
   tasks.value = []
+  employees.value = []
+  taskFilter.value = 'active'
   page.value = 1
   tab.value = 'journal'
   loading.value = false
@@ -106,11 +123,43 @@ function clearSession() {
 }
 
 async function loadCatalogs() {
-  const session = employee.value
-  const [projectList, taskList] = await Promise.all([api('projects'), api('tasks')])
+  let session = employee.value
+  if (!session) return
+  const profile = await api('sessions/current')
+  if (employee.value !== session) return
+  if (profile.role !== session.role) {
+    employee.value = session = profile
+    if (!isAdministrator.value) {
+      employees.value = []
+      if (tab.value === 'employees') tab.value = 'journal'
+      if (taskFilter.value === 'submitted') taskFilter.value = 'active'
+    }
+  }
+  const [projectList, taskList, employeeList] = await Promise.all([
+    api('projects'), api('tasks'), isAdministrator.value ? api('employees') : [],
+  ])
   if (employee.value !== session) return
   projects.value = projectList
   tasks.value = taskList
+  employees.value = employeeList
+}
+
+async function performAction(path, text, body) {
+  busy.value = true
+  error.value = ''
+  message.value = ''
+  try {
+    await api(path, 'PUT', body)
+    await refresh()
+    message.value = text
+  } catch (failure) {
+    handleError(failure)
+    if (failure.status === 403 && employee.value) {
+      await loadCatalogs().catch(nextFailure => handleError(nextFailure))
+    }
+  } finally {
+    busy.value = false
+  }
 }
 
 async function loadJournal() {
@@ -263,8 +312,9 @@ async function openForm(kind, item = null, removing = false, repeatSource = null
     form.value = item ? { name: item.name, code: item.code, isActive: item.isActive }
       : { name: '', code: '', isActive: true }
   } else {
-    form.value = item ? { name: item.name, projectId: item.projectId, isActive: item.isActive }
-      : { name: '', projectId: '', isActive: true }
+    form.value = item ? { name: item.name, projectId: item.projectId, isActive: item.isActive,
+      assignedEmployeeId: item.assignedEmployeeId }
+      : { name: '', projectId: '', isActive: true, assignedEmployeeId: null }
   }
   await nextTick()
   dialog.value.showModal()
@@ -337,12 +387,13 @@ async function save() {
     <header class="masthead">
       <div class="brand"><span class="brand-icon" aria-hidden="true">◷</span> Табель</div>
       <nav aria-label="Разделы табеля">
-        <button v-for="item in tabs" :key="item.id" :class="{ current: tab === item.id }"
+        <button v-for="item in navigation" :key="item.id" :class="{ current: tab === item.id }"
           :aria-current="tab === item.id ? 'page' : undefined" @click="openTab(item.id)">
           <span class="nav-icon" aria-hidden="true">{{ item.icon }}</span>{{ item.name }}
         </button>
       </nav>
-      <div class="profile"><span class="avatar" aria-hidden="true">{{ avatar }}</span><strong>{{ employee.name }}</strong>
+      <div class="profile"><span class="avatar" aria-hidden="true">{{ avatar }}</span><div class="profile-identity">
+        <strong>{{ employee.name }}</strong><small>{{ roleLabels[employee.role] }}</small></div>
         <button type="button" class="link-button" @click="logout">Выйти</button></div>
     </header>
 
@@ -350,7 +401,7 @@ async function save() {
       <div class="content">
         <div class="page-heading">
           <div><h1>{{ heading[0] }}</h1><p v-if="heading[1]">{{ heading[1] }}</p></div>
-          <button class="primary" @click="openForm(heading[2])">
+          <button v-if="tab === 'journal' || (isAdministrator && heading[2])" class="primary" @click="openForm(heading[2])">
             <span aria-hidden="true">＋</span> {{ kinds[heading[2]].newTitle }}
           </button>
         </div>
@@ -419,27 +470,66 @@ async function save() {
           </section>
         </template>
 
+        <section v-else-if="tab === 'employees'" class="card">
+          <div class="card-heading"><h2>Права доступа</h2><span>{{ employees.length }}</span></div>
+          <div class="table-wrap" role="region" aria-label="Список сотрудников" tabindex="0">
+            <table>
+              <thead><tr><th>Сотрудник</th><th>Логин</th><th>Роль</th><th>Действия</th></tr></thead>
+              <tbody>
+                <tr v-for="person in employees" :key="person.id">
+                  <td><strong>{{ person.name }}</strong></td><td>{{ person.login }}</td>
+                  <td><span class="badge" :class="person.role === 'employee' ? 'inactive' : 'met'">{{ roleLabels[person.role] }}</span></td>
+                  <td class="row-actions">
+                    <span v-if="person.role === 'owner'" class="hint">Роль защищена</span>
+                    <button v-else-if="person.role === 'employee'" :disabled="busy"
+                      @click="performAction('employees/' + person.id + '/administrator', 'Права администратора выданы.', { isAdministrator: true })">Сделать администратором</button>
+                    <button v-else-if="isOwner" class="delete-link" :disabled="busy"
+                      @click="performAction('employees/' + person.id + '/administrator', 'Права администратора отозваны.', { isAdministrator: false })">Снять права</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
         <section v-else class="card">
-          <div class="card-heading"><h2>{{ heading[0] }}</h2><span>{{ (tab === 'projects' ? projects : tasks).length }}</span></div>
-          <div v-if="(tab === 'projects' ? projects : tasks).length" class="table-wrap" role="region" :aria-label="heading[0]" tabindex="0">
+          <div class="card-heading"><h2>{{ heading[0] }}</h2><span>{{ catalogRows.length }}</span></div>
+          <div v-if="tab === 'tasks'" class="catalog-filter">
+            <label>Показать задачи
+              <select v-model="taskFilter"><option value="active">Активные</option><option value="mine">Мои задачи</option>
+                <option v-if="isAdministrator" value="submitted">На приёмке</option><option value="inactive">Неактивные</option></select>
+            </label>
+          </div>
+          <div v-if="catalogRows.length" class="table-wrap" role="region" :aria-label="heading[0]" tabindex="0">
             <table>
               <thead><tr><th>Название</th><th>{{ tab === 'projects' ? 'Код' : 'Проект' }}</th><th>Статус</th><th>Действия</th></tr></thead>
               <tbody>
-                <tr v-for="item in (tab === 'projects' ? projects : tasks)" :key="item.id">
-                  <td><strong>{{ item.name }}</strong></td>
+                  <tr v-for="item in catalogRows" :key="item.id">
+                  <td><strong>{{ item.name }}</strong><small v-if="tab === 'tasks'">{{ item.assignedEmployeeName ?? 'Без исполнителя' }}</small></td>
                   <td><span v-if="item.code || projectsById.get(item.projectId)?.code" class="project-key">{{ item.code ?? projectsById.get(item.projectId).code }}</span>{{ item.projectName }}</td>
-                  <td><span class="badge" :class="item.isActive ? 'met' : 'inactive'"><i></i>{{ item.isActive ? 'Активен' : 'Неактивен' }}</span></td>
+                  <td><span class="badge" :class="item.workflowState === 'submitted' ? 'below' : item.isActive || item.workflowState === 'accepted' ? 'met' : 'inactive'">
+                    <i></i>{{ item.workflowState === 'accepted' ? 'Принята' : !item.isActive ? 'Неактивно' :
+                      item.workflowState === 'submitted' ? 'На приёмке' : tab === 'tasks' ? 'В работе' : 'Активен' }}
+                  </span></td>
                   <td><div class="row-actions">
-                    <button @click="openForm(heading[2], item)">Изменить</button>
-                    <button class="delete-link" @click="openForm(heading[2], item, true)">Удалить</button>
+                    <button v-if="tab === 'tasks' && item.isActive && item.workflowState === 'open' && item.assignedEmployeeId === employee.id" :disabled="busy"
+                      @click="performAction('tasks/' + item.id + '/submission', 'Задача передана на приёмку.')">На приёмку</button>
+                    <button v-if="isAdministrator && item.workflowState === 'submitted'" :disabled="busy"
+                      @click="performAction('tasks/' + item.id + '/acceptance', 'Задача принята и перемещена в неактивные.')">Принять</button>
+                    <button v-if="isAdministrator && tab === 'tasks' && item.isActive" :disabled="busy"
+                      @click="performAction('tasks/' + item.id, 'Задача перемещена в неактивные.', {
+                        name: item.name, projectId: item.projectId, assignedEmployeeId: item.assignedEmployeeId, isActive: false,
+                      })">Убрать из активных</button>
+                    <button v-if="isAdministrator" @click="openForm(heading[2], item)">Изменить</button>
+                    <button v-if="isAdministrator" class="delete-link" @click="openForm(heading[2], item, true)">Удалить</button>
                   </div></td>
                 </tr>
               </tbody>
             </table>
           </div>
           <div v-else class="empty">
-            <strong>{{ tab === 'projects' ? 'Проектов пока нет' : 'Задач пока нет' }}</strong>
-            <button class="link-button" @click="openForm(heading[2])">{{ kinds[heading[2]].newTitle }}</button>
+            <strong>{{ tab === 'projects' ? 'Проектов пока нет' : 'В этом списке пока нет задач' }}</strong>
+            <button v-if="isAdministrator" class="link-button" @click="openForm(heading[2])">{{ kinds[heading[2]].newTitle }}</button>
           </div>
         </section>
       </div>
@@ -482,6 +572,12 @@ async function save() {
           <select v-model="form.projectId" required>
             <option value="" disabled>Выберите проект</option>
             <option v-for="item in projects" :key="item.id" :value="item.id">{{ item.code }} · {{ item.name }}</option>
+          </select>
+        </label>
+        <label v-if="modal.kind === 'task'">Исполнитель
+          <select v-model="form.assignedEmployeeId">
+            <option :value="null">Без исполнителя</option>
+            <option v-for="person in employees" :key="person.id" :value="person.id">{{ person.name }} · {{ person.login }}</option>
           </select>
         </label>
         <p v-if="modal.kind === 'task' && !projects.length" class="hint">Сначала добавьте проект в справочник.</p>

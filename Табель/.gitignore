@@ -6,3 +6,4 @@ src/TimeTracker.Api/wwwroot/
 *.db-wal
 *.db-journal
 *.log
+/.db-backups/
