@@ -30,32 +30,34 @@ var firstId = Id(await Send(first, "GET", "sessions/current", 200));
 var secondId = Id(await Send(second, "GET", "sessions/current", 200));
 var firstRole = $"employees/{firstId}/administrator";
 var secondRole = $"employees/{secondId}/administrator";
-var secondPasswordPath = $"employees/{secondId}/password";
-const string changedPassword = "Changed-acceptance-2026!";
+var secondCredentials = $"employees/{secondId}/credentials";
 var grant = new { isAdministrator = true };
 var revoke = new { isAdministrator = false };
 await Send(first, "GET", "employees", 403);
 await Send(first, "POST", "employees", 403, new { login = key, password = "Local-acceptance-2026!" });
-await Send(first, "PUT", secondPasswordPath, 403, new { password = changedPassword });
+await Send(guest, "GET", secondCredentials, 401);
+await Send(first, "GET", secondCredentials, 403);
 await Send(first, "GET", $"employees/{secondId}/activity?date={day}", 403);
 await Send(first, "PUT", firstRole, 403, grant);
 await Send(first, "POST", "projects", 403, new { name = "Портал", code = key, isActive = true });
 Check(ownerProfile.GetProperty("role").GetString() == "owner", "Главный администратор создан");
 await Send(owner, "DELETE", $"employees/{Id(ownerProfile)}", 409);
-await Send(owner, "PUT", $"employees/{Id(ownerProfile)}/password", 409, new { password = changedPassword });
+await Send(owner, "GET", $"employees/{Id(ownerProfile)}/credentials", 403);
 await Send(owner, "PUT", $"employees/{Id(ownerProfile)}/administrator", 409, revoke);
 await Send(owner, "PUT", firstRole, 200, grant);
 var directory = await Send(first, "GET", "employees", 200);
 foreach (var person in directory.EnumerateArray())
 {
-    Check(!person.TryGetProperty("passwordHash", out _), "Хеши паролей отсутствуют в справочнике");
-    if (person.TryGetProperty("demoPassword", out var demoPassword))
-    {
-        Check(person.GetProperty("login").GetString() is "anna" or "ivan" or "maria"
-            && demoPassword.GetString() == "Tabel-demo-2026!", "В справочнике только известные пароли демоаккаунтов");
-    }
+    Check(person.GetProperty("isEnabled").GetBoolean(), "В списке только действующие сотрудники");
+    Check(!person.EnumerateObject().Any(field => field.Name.Contains("password", StringComparison.OrdinalIgnoreCase)),
+        "В списке нет паролей, хешей и шифртекста");
 }
+var loginDetails = await Send(first, "GET", secondCredentials, 200);
+Check(loginDetails.GetProperty("login").GetString() == "b" + key
+    && loginDetails.GetProperty("password").GetString() == "Local-acceptance-2026!", "Данные для входа совпадают с выданными");
 await Send(first, "PUT", secondRole, 200, grant);
+await Send(first, "GET", secondCredentials, 403);
+await Send(owner, "GET", secondCredentials, 200);
 await Send(second, "GET", "employees", 200);
 await Send(second, "PUT", firstRole, 403, revoke);
 await Send(owner, "PUT", secondRole, 200, revoke);
@@ -224,13 +226,14 @@ Check(activity.GetProperty("start").GetString() == "2026-09-21"
     && activity.GetProperty("end").GetString() == "2026-12-13", "Границы календаря");
 var dateActivity = activityDays.EnumerateArray().Single(item => item.GetProperty("date").GetString() == day);
 CheckStatus(dateActivity, 24, "above");
-await Send(first, "PUT", secondPasswordPath, 204, new { password = changedPassword });
+await Send(first, "GET", secondCredentials, 200);
+await Send(second, "GET", "sessions/current", 200);
+await Send(first, "DELETE", $"employees/{secondId}", 204);
+await Send(first, "GET", secondCredentials, 404);
+var activeDirectory = await Send(first, "GET", "employees", 200);
+Check(!activeDirectory.EnumerateArray().Any(person => Id(person) == secondId), "Удалённый сотрудник отсутствует в списке");
 await Send(second, "GET", "sessions/current", 401);
 await Send(second, "POST", "sessions", 401, new { login = "b" + key, password = "Local-acceptance-2026!" });
-await Send(second, "POST", "sessions", 200, new { login = "b" + key, password = changedPassword });
-await Send(first, "DELETE", $"employees/{secondId}", 204);
-await Send(second, "GET", "sessions/current", 401);
-await Send(second, "POST", "sessions", 401, new { login = "b" + key, password = changedPassword });
 var inactiveActivity = await Send(first, "GET", $"employees/{secondId}/activity?date={day}", 200);
 Check(inactiveActivity.GetProperty("totalHours").GetDecimal() == activity.GetProperty("totalHours").GetDecimal(),
     "Отключение аккаунта сохраняет статистику");

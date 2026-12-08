@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
@@ -15,7 +17,8 @@ namespace TimeTracker.Api.Controllers;
 [Produces("application/json")]
 [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
 public sealed class EmployeesController(TrackerDb db, IPasswordHasher<Employee> hasher,
-    IHostEnvironment environment, IConfiguration configuration, TimeJournal journal) : ControllerBase
+    IHostEnvironment environment, IConfiguration configuration, TimeJournal journal,
+    IDataProtectionProvider protection) : ControllerBase
 {
     /// <summary>Создать аккаунт сотрудника с уникальным логином.</summary>
     /// <response code="409">Логин уже занят.</response>
@@ -39,6 +42,7 @@ public sealed class EmployeesController(TrackerDb db, IPasswordHasher<Employee> 
         {
             return Forbid();
         }
+        employee.ProtectedPassword = PasswordProtector(login).Protect(input.Password);
         db.Employees.Add(employee);
 
         try
@@ -55,17 +59,14 @@ public sealed class EmployeesController(TrackerDb db, IPasswordHasher<Employee> 
     }
 
     /// <summary>Получить список сотрудников для назначения задач и управления правами.</summary>
-    /// <remarks>В локальном учебном режиме включает заданные пароли демонстрационных сотрудников.</remarks>
     [HttpGet]
     [ProducesResponseType(403)]
     public async Task<EmployeeDirectoryItem[]> List(CancellationToken ct)
     {
-        var showDemoPasswords = EmployeeSession.IsLocalDemo(HttpContext, environment, configuration);
-        return await db.Employees.AsNoTracking().OrderBy(item => item.Name)
-            .Select(item => new EmployeeDirectoryItem(item.Id, item.Login, item.Name, item.Role, item.Avatar, item.IsEnabled,
-                showDemoPasswords && item.IsEnabled && item.IsDemo && !item.HasCustomPassword
-                    && (item.Login == "anna" || item.Login == "ivan" || item.Login == "maria")
-                    ? DatabaseBootstrap.DemoEmployeePassword : null))
+        var localDemo = EmployeeSession.IsLocalDemo(HttpContext, environment, configuration);
+        return await db.Employees.AsNoTracking().Where(item => item.IsEnabled && (!item.IsDemo || localDemo))
+            .OrderBy(item => item.Name)
+            .Select(item => new EmployeeDirectoryItem(item.Id, item.Login, item.Name, item.Role, item.Avatar, item.IsEnabled))
             .ToArrayAsync(ct);
     }
 
@@ -141,49 +142,64 @@ public sealed class EmployeesController(TrackerDb db, IPasswordHasher<Employee> 
             // Смена ключа делает выданные ранее cookie недействительными независимо от срока их действия.
             target.IsEnabled = false;
             target.SessionKey = Guid.NewGuid().ToString("N");
+            target.ProtectedPassword = null;
             await db.SaveChangesAsync(ct);
         }
         await transaction.CommitAsync(ct);
         return NoContent();
     }
 
-    /// <summary>Назначить новый пароль сотруднику и завершить его прежние сессии.</summary>
-    [HttpPut("{id:int}/password"), EnableRateLimiting("credentials")]
-    [ProducesResponseType(204)]
-    [ProducesResponseType(400)]
+    /// <summary>Показать логин и выданный пароль действующего сотрудника.</summary>
+    /// <remarks>Для старых аккаунтов, у которых сохранён только хеш, пароль отсутствует.</remarks>
+    [HttpGet("{id:int}/credentials"), EnableRateLimiting("credentials")]
+    [ProducesResponseType(typeof(EmployeeLoginDetails), 200)]
     [ProducesResponseType(403)]
     [ProducesResponseType(404)]
     [ProducesResponseType(409)]
     [ProducesResponseType(429)]
-    public async Task<IActionResult> SetPassword(int id, SetEmployeePasswordInput input, CancellationToken ct)
+    public async Task<ActionResult<EmployeeLoginDetails>> Credentials(int id, CancellationToken ct)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var actorRole = await GetActorRole(ct);
         if (actorRole is not (EmployeeRoles.Administrator or EmployeeRoles.Owner))
         {
             return Forbid();
         }
 
-        var target = await db.Employees.FindAsync([id], ct);
+        var localDemo = EmployeeSession.IsLocalDemo(HttpContext, environment, configuration);
+        var target = await db.Employees.AsNoTracking()
+            .SingleOrDefaultAsync(item => item.Id == id && item.IsEnabled && (!item.IsDemo || localDemo), ct);
         if (target is null)
         {
             return NotFound();
         }
-        if (!target.IsEnabled || target.Role == EmployeeRoles.Owner || id == EmployeeSession.GetEmployeeId(User))
-        {
-            return Problem(statusCode: 409, title: "Нельзя назначить пароль этому аккаунту.");
-        }
-        if (target.Role == EmployeeRoles.Administrator && actorRole != EmployeeRoles.Owner)
+        if (target.Role == EmployeeRoles.Owner
+            || (target.Role == EmployeeRoles.Administrator && actorRole != EmployeeRoles.Owner))
         {
             return Forbid();
         }
 
-        target.PasswordHash = hasher.HashPassword(target, input.Password);
-        target.SessionKey = Guid.NewGuid().ToString("N");
-        target.HasCustomPassword = true;
-        await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
-        return NoContent();
+        string? password = null;
+        if (target.ProtectedPassword is { } protectedPassword)
+        {
+            try
+            {
+                password = PasswordProtector(target.Login).Unprotect(protectedPassword);
+            }
+            catch (CryptographicException)
+            {
+                return Problem(statusCode: 409, title: "Сохранённый пароль недоступен с текущими ключами сервера.");
+            }
+        }
+        else if (target.IsDemo && !target.HasCustomPassword && target.Login is "anna" or "ivan" or "maria")
+        {
+            var demoPassword = DatabaseBootstrap.DemoEmployeePassword;
+            if (hasher.VerifyHashedPassword(target, target.PasswordHash, demoPassword) != PasswordVerificationResult.Failed)
+            {
+                password = demoPassword;
+            }
+        }
+
+        return new EmployeeLoginDetails(target.Login, password);
     }
 
     /// <summary>Получить дневную активность сотрудника за 12 недель.</summary>
@@ -216,4 +232,7 @@ public sealed class EmployeesController(TrackerDb db, IPasswordHasher<Employee> 
         return db.Employees.Where(employee => employee.Id == actorId && employee.IsEnabled)
             .Select(employee => employee.Role).SingleOrDefaultAsync(ct);
     }
+
+    private IDataProtector PasswordProtector(string login) =>
+        protection.CreateProtector("TimeTracker.EmployeeIssuedPassword.v1", login);
 }

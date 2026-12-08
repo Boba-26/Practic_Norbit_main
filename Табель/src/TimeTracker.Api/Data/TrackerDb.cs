@@ -78,6 +78,7 @@ public sealed class Employee
     public bool IsEnabled { get; set; } = true;
     public string Avatar { get; set; } = "initials";
     public bool HasCustomPassword { get; set; }
+    public string? ProtectedPassword { get; set; }
 }
 
 public sealed class TimeEntry

@@ -1,6 +1,5 @@
 using System.ComponentModel.DataAnnotations;
 using System.Linq.Expressions;
-using System.Text.Json.Serialization;
 using TimeTracker.Api.Data;
 
 namespace TimeTracker.Api;
@@ -24,7 +23,6 @@ public sealed record TaskInput(
     [Range(1, int.MaxValue)] int? AssignedEmployeeId = null);
 
 public sealed record AdministratorInput([Required] bool? IsAdministrator);
-public sealed record SetEmployeePasswordInput([Required, StringLength(128, MinimumLength = 10)] string Password);
 
 public sealed record EntryInput(
     [Required] DateOnly? Date,
@@ -50,9 +48,11 @@ public sealed record EmployeeView(int Id, string Login, string Name, string Role
     public static EmployeeView From(Employee employee) =>
         new(employee.Id, employee.Login, employee.Name, employee.Role, employee.Avatar);
 }
-/// <summary>Строка справочника с известным заранее паролем учебного аккаунта, если он доступен.</summary>
-public sealed record EmployeeDirectoryItem(int Id, string Login, string Name, string Role, string Avatar, bool IsEnabled,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DemoPassword);
+/// <summary>Строка справочника действующих сотрудников.</summary>
+public sealed record EmployeeDirectoryItem(int Id, string Login, string Name, string Role, string Avatar, bool IsEnabled);
+
+/// <summary>Данные для входа в аккаунт сотрудника.</summary>
+public sealed record EmployeeLoginDetails(string Login, string? Password);
 
 public sealed record ProjectView(int Id, string Name, string Code, bool IsActive)
 {
