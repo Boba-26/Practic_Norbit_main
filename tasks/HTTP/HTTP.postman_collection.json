@@ -1,0 +1,108 @@
+{
+  "info": {
+    "name": "Практика Норбит — HTTP",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Банк России — курсы на 14.01.2025",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "https://www.cbr.ru/scripts/XML_daily.asp?date_req=14/01/2025"
+      }
+    },
+    {
+      "name": "Исходный Dummy REST API",
+      "item": [
+        {
+          "name": "Список сотрудников",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "https://dummy.restapiexample.com/api/v1/employees"
+          }
+        },
+        {
+          "name": "Создание сотрудника",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Demo Employee A\",\n  \"salary\": 65000,\n  \"age\": 29\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "https://dummy.restapiexample.com/api/v1/create"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Локальный учебный API",
+      "item": [
+        {
+          "name": "Создание Demo Employee A",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Demo Employee A\",\n  \"salary\": 65000,\n  \"age\": 29\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "http://127.0.0.1:8765/api/v1/create"
+          }
+        },
+        {
+          "name": "Создание Demo Employee B",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Demo Employee B\",\n  \"salary\": 72000,\n  \"age\": 34\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "http://127.0.0.1:8765/api/v1/create"
+          }
+        },
+        {
+          "name": "Список сотрудников",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "http://127.0.0.1:8765/api/v1/employees"
+          }
+        }
+      ]
+    }
+  ]
+}
