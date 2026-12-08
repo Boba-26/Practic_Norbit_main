@@ -106,7 +106,8 @@ public sealed class TimeJournal(TrackerDb db)
     internal async Task<bool> DeleteAsync(int employeeId, int id, CancellationToken ct) =>
         await OwnEntries(employeeId).Where(entry => entry.Id == id).ExecuteDeleteAsync(ct) > 0;
 
-    internal async Task<EntryWriteResult> SaveAsync(int employeeId, int? id, EntryInput input, CancellationToken ct)
+    internal async Task<EntryWriteResult> SaveAsync(int employeeId, int? id, EntryInput input, CancellationToken ct,
+        IReadOnlyList<EntryAttachment>? attachments = null)
     {
         // SQLite начинает запись до проверки задачи и суммы. Конкурентный запрос читает уже обновлённые данные.
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -146,6 +147,10 @@ public sealed class TimeJournal(TrackerDb db)
         if (entry is null)
         {
             entry = new TimeEntry { EmployeeId = employeeId, Description = "" };
+            foreach (var attachment in attachments ?? [])
+            {
+                entry.Attachments.Add(attachment);
+            }
             db.TimeEntries.Add(entry);
         }
 

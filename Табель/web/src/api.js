@@ -8,10 +8,11 @@ export class ApiError extends Error {
 }
 
 export async function api(path, method = 'GET', body) {
+  const multipart = body instanceof FormData
   const response = await fetch('/api/v1/' + path, {
     method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: typeof body === 'string' || body === undefined ? body : JSON.stringify(body),
+    headers: body === undefined || multipart ? undefined : { 'Content-Type': 'application/json' },
+    body: typeof body === 'string' || body === undefined || multipart ? body : JSON.stringify(body),
     cache: 'no-store',
   })
 

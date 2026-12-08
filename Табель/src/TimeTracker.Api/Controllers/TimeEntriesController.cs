@@ -1,9 +1,11 @@
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TimeTracker.Api.Services;
+using TimeTracker.Api.Data;
 
 namespace TimeTracker.Api.Controllers;
 
@@ -13,6 +15,8 @@ namespace TimeTracker.Api.Controllers;
 [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
 public sealed class TimeEntriesController(TimeJournal journal) : ControllerBase
 {
+    private const int MaxAttachmentBytes = 5 * 1024 * 1024;
+    private static readonly JsonSerializerOptions FormJson = new(JsonSerializerDefaults.Web);
     private int EmployeeId => int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!, CultureInfo.InvariantCulture);
 
     /// <summary>Получить проводки и сумму часов за всё время, день или месяц.</summary>
@@ -103,6 +107,63 @@ public sealed class TimeEntriesController(TimeJournal journal) : ControllerBase
     [ProducesResponseType(409)]
     public Task<ActionResult<EntryView>> Create(EntryInput input, CancellationToken ct) => Write(null, input, ct);
 
+    /// <summary>Создать проводку с файлами в одной транзакции.</summary>
+    /// <param name="entry">Данные проводки в формате JSON.</param>
+    /// <param name="files">От одного до трёх файлов, до 5 МиБ каждый.</param>
+    /// <param name="ct">Токен отмены.</param>
+    [HttpPost("with-attachments")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(16 * 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MaxAttachmentBytes + 1024, ValueLengthLimit = 4096)]
+    [ProducesResponseType(typeof(EntryView), 201)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
+    [ProducesResponseType(413)]
+    public async Task<ActionResult<EntryView>> CreateWithAttachments(
+        [FromForm, Required] string entry, [FromForm] List<IFormFile> files, CancellationToken ct)
+    {
+        EntryInput? input;
+        try
+        {
+            input = JsonSerializer.Deserialize<EntryInput>(entry, FormJson);
+        }
+        catch (JsonException)
+        {
+            return Problem(statusCode: 400, title: "Некорректные данные проводки.");
+        }
+        if (input is null)
+        {
+            return Problem(statusCode: 400, title: "Укажите данные проводки.");
+        }
+        if (!TryValidateModel(input))
+        {
+            return ValidationProblem();
+        }
+        if (files.Count is < 1 or > 3 || files.Any(file => file.Length is < 1 or > MaxAttachmentBytes))
+        {
+            return Problem(statusCode: 400, title: "Прикрепите от одного до трёх непустых файлов, до 5 МиБ каждый.");
+        }
+
+        var attachments = new List<EntryAttachment>(files.Count);
+        foreach (var file in files)
+        {
+            var name = Path.GetFileName(file.FileName.Replace('\\', '/'));
+            name = string.Concat(name.Where(character => !char.IsControl(character))).Trim();
+            if (string.IsNullOrEmpty(name) || name is "." or ".." || name.Length > 180)
+            {
+                return Problem(statusCode: 400, title: "Имя файла должно содержать от 1 до 180 символов.");
+            }
+
+            var bytes = new byte[(int)file.Length];
+            await using var stream = file.OpenReadStream();
+            await stream.ReadExactlyAsync(bytes, ct);
+            attachments.Add(new EntryAttachment { Name = name, Size = bytes.Length, Content = bytes });
+        }
+
+        return await Write(null, input, ct, attachments);
+    }
+
     /// <summary>Изменить свою проводку. Для неактивной задачи её выбор заблокирован.</summary>
     /// <response code="404">Проводка текущего сотрудника или задача не найдена.</response>
     /// <response code="409">Операция нарушает ограничение по задаче или суточный лимит.</response>
@@ -122,9 +183,10 @@ public sealed class TimeEntriesController(TimeJournal journal) : ControllerBase
         return await journal.DeleteAsync(EmployeeId, id, ct) ? NoContent() : NotFound();
     }
 
-    private async Task<ActionResult<EntryView>> Write(int? id, EntryInput input, CancellationToken ct)
+    private async Task<ActionResult<EntryView>> Write(int? id, EntryInput input, CancellationToken ct,
+        IReadOnlyList<EntryAttachment>? attachments = null)
     {
-        var result = await journal.SaveAsync(EmployeeId, id, input, ct);
+        var result = await journal.SaveAsync(EmployeeId, id, input, ct, attachments);
         return result.Status switch
         {
             EntryWriteStatus.EntryMissing => NotFound(),

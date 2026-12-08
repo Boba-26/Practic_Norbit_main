@@ -29,6 +29,9 @@ const employeeRows = computed(() => employees.value.filter(person => person.isEn
 const showDemoPasswords = computed(() => employeeRows.value.some(person => person.demoPassword))
 const activity = ref(null)
 const activityLoading = ref(false)
+const entryFiles = ref([])
+const savedCredentials = ref(null)
+const attachments = ref(null)
 const taskFilter = ref('active')
 const journal = ref(null)
 const week = ref(null)
@@ -71,6 +74,7 @@ const kinds = {
   project: { path: 'projects', title: 'Проект', newTitle: 'Добавить проект' },
   task: { path: 'tasks', title: 'Задача', newTitle: 'Добавить задачу' },
   employee: { path: 'employees', newTitle: 'Добавить сотрудника' },
+  password: { path: 'employees', newTitle: 'Назначить новый пароль' },
   profile: { path: 'sessions/current/profile', newTitle: 'Мой профиль' },
 }
 const avatars = [
@@ -85,6 +89,9 @@ const modalTitle = computed(() => {
   const current = modal.value
   if (!current) return ''
   if (current.kind === 'activity') return 'Активность · ' + current.item.name
+  if (current.kind === 'attachments') return 'Вложения проводки'
+  if (savedCredentials.value) return 'Учётные данные сотрудника'
+  if (current.kind === 'password') return kinds.password.newTitle
   if (current.removing) return current.kind === 'employee' ? 'Убрать сотрудника' : 'Подтвердите удаление'
   if (current.repeating) return 'Повторить проводку'
   return current.item ? 'Редактирование' : kinds[current.kind].newTitle
@@ -329,6 +336,7 @@ async function openForm(kind, item = null, removing = false, repeatSource = null
   formError.value = ''
   modal.value = { kind, item, removing, repeating: Boolean(repeatSource) }
   if (kind === 'entry') {
+    entryFiles.value = []
     const source = item ?? repeatSource
     form.value = {
       taskId: source?.taskId ?? '',
@@ -345,6 +353,8 @@ async function openForm(kind, item = null, removing = false, repeatSource = null
       : { name: '', projectId: '', isActive: true, assignedEmployeeId: null }
   } else if (kind === 'employee') {
     form.value = { login: '', password: '' }
+  } else if (kind === 'password') {
+    form.value = { password: '' }
   } else if (kind === 'profile') {
     form.value = { name: employee.value.name, avatar: employee.value.avatar || 'initials' }
   }
@@ -370,9 +380,38 @@ async function openActivity(person) {
   }
 }
 
+function canManageCredentials(person) {
+  return person.isEnabled && person.id !== employee.value?.id &&
+    (person.role === 'employee' || (isOwner.value && person.role === 'administrator'))
+}
+
+async function openAttachments(item) {
+  formError.value = ''
+  attachments.value = null
+  modal.value = { kind: 'attachments', item }
+  const opened = modal.value
+  await nextTick()
+  dialog.value.showModal()
+  try {
+    const files = await api('time-entries/' + item.id + '/attachments')
+    if (modal.value === opened) attachments.value = files
+  } catch (failure) {
+    if (modal.value === opened) handleError(failure, formError)
+  }
+}
+
+function closeForm() {
+  form.value = {}
+  entryFiles.value = []
+  savedCredentials.value = null
+  modal.value = null
+}
+
 async function save() {
+  if (savedCredentials.value || !modal.value) return
   const { kind, item, removing } = modal.value
-  const path = kinds[kind].path + (item ? '/' + item.id : '')
+  let path = kinds[kind].path + (item ? '/' + item.id : '')
+  if (kind === 'password') path += '/password'
   formError.value = ''
   let payload = removing ? undefined : form.value
   if (!removing && kind === 'entry') {
@@ -385,6 +424,17 @@ async function save() {
 
     // Передаём десятичное значение как JSON-число без округления через JavaScript Number.
     payload = JSON.stringify(fields).slice(0, -1) + ',"hours":' + input + '}'
+    if (!item && entryFiles.value.length) {
+      if (entryFiles.value.length > 3 || entryFiles.value.some(file => !file.size || file.size > 5 * 1024 * 1024)) {
+        formError.value = 'Можно прикрепить до трёх непустых файлов, до 5 МиБ каждый.'
+        return
+      }
+      const multipart = new FormData()
+      multipart.append('entry', payload)
+      entryFiles.value.forEach(file => multipart.append('files', file))
+      payload = multipart
+      path += '/with-attachments'
+    }
   }
 
   busy.value = true
@@ -392,7 +442,12 @@ async function save() {
     const method = removing ? 'DELETE' : (item || kind === 'profile') ? 'PUT' : 'POST'
     const result = await api(path, method, payload)
     if (kind === 'profile') employee.value = result
-    if (kind === 'employee') form.value = {}
+    if (!removing && (kind === 'employee' || kind === 'password')) {
+      savedCredentials.value = { login: result?.login ?? item.login, password: payload.password }
+      form.value = {}
+      await refresh()
+      return
+    }
     dialog.value.close()
     message.value = removing ? (kind === 'employee' ? 'Доступ сотрудника закрыт.' : 'Запись удалена.')
       : kind === 'employee' ? 'Аккаунт создан. Передайте сотруднику логин и пароль.' : 'Изменения сохранены.'
@@ -496,6 +551,7 @@ async function save() {
                     </td>
                     <td class="description" role="cell">{{ item.description }}</td><td class="hours" role="cell">{{ formatHours(item.hours) }} ч</td>
                     <td class="entry-actions" role="cell"><div class="row-actions">
+                      <button v-if="item.attachmentCount" @click="openAttachments(item)">Файлы ({{ item.attachmentCount }})</button>
                       <button v-if="item.taskIsActive" @click="openForm('entry', null, false, item)">Повторить</button>
                       <button @click="openForm('entry', item)">Изменить</button>
                       <button class="delete-link" @click="openForm('entry', item, true)">Удалить</button>
@@ -545,8 +601,8 @@ async function save() {
                       @click="performAction('employees/' + person.id + '/administrator', 'Права администратора выданы.', { isAdministrator: true })">Сделать администратором</button>
                     <button v-else-if="person.isEnabled && isOwner" class="delete-link" :disabled="busy"
                       @click="performAction('employees/' + person.id + '/administrator', 'Права администратора отозваны.', { isAdministrator: false })">Снять права</button>
-                    <button v-if="person.isEnabled && person.id !== employee.id &&
-                      (person.role === 'employee' || (isOwner && person.role === 'administrator'))"
+                    <button v-if="canManageCredentials(person)" :disabled="busy" @click="openForm('password', person)">Назначить пароль</button>
+                    <button v-if="canManageCredentials(person)"
                       class="delete-link" :disabled="busy" @click="openForm('employee', person, true)">Убрать</button>
                   </div></td>
                 </tr>
@@ -601,13 +657,29 @@ async function save() {
   </div>
 
   <dialog ref="dialog" :class="{ 'activity-dialog': modal?.kind === 'activity' }" aria-labelledby="modal-heading"
-    @cancel="busy && $event.preventDefault()" @close="form = {}; modal = null">
+    @cancel="busy && $event.preventDefault()" @close="closeForm">
     <form v-if="modal" @submit.prevent="save">
       <div class="dialog-heading">
         <h2 id="modal-heading">{{ modalTitle }}</h2>
         <button type="button" class="link-button" aria-label="Закрыть" :disabled="busy" @click="dialog.close()">✕</button>
       </div>
-      <template v-if="modal.kind === 'activity'">
+      <template v-if="savedCredentials">
+        <p>Передайте эти данные сотруднику. Пароль показан до закрытия окна.</p>
+        <label>Логин <input :value="savedCredentials.login" readonly></label>
+        <label>Пароль <input :value="savedCredentials.password" readonly autocomplete="off"></label>
+        <div class="dialog-actions"><button type="button" class="primary" :disabled="busy" @click="dialog.close()">Готово</button></div>
+      </template>
+      <template v-else-if="modal.kind === 'attachments'">
+        <p v-if="!attachments && !formError" role="status">Загружаем файлы…</p>
+        <ul v-else-if="attachments?.length" class="file-list">
+          <li v-for="file in attachments" :key="file.id">
+            <a :href="'/api/v1/time-entries/' + modal.item.id + '/attachments/' + file.id" download>{{ file.name }}</a>
+            <span class="hint">{{ formatHours(file.size / 1024) }} КиБ</span>
+          </li>
+        </ul>
+        <p v-else-if="attachments">У этой проводки нет вложений.</p>
+      </template>
+      <template v-else-if="modal.kind === 'activity'">
         <p v-if="activityLoading" role="status">Загружаем активность…</p>
         <EmployeeActivity v-else-if="activity" :activity="activity" />
       </template>
@@ -621,6 +693,11 @@ async function save() {
         <label>Пароль <input v-model="form.password" type="password" minlength="10" maxlength="128"
           autocomplete="new-password" required></label>
         <p class="hint">Пароль — от 10 символов. Имя и аватар сотрудник выберет после входа.</p>
+      </template>
+      <template v-else-if="modal.kind === 'password'">
+        <p>Аккаунт <strong>{{ modal.item.login }}</strong>. После назначения пароля прежние сеансы завершатся.</p>
+        <label>Новый пароль <input v-model="form.password" type="password" minlength="10" maxlength="128"
+          autocomplete="new-password" required autofocus></label>
       </template>
       <template v-else-if="modal.kind === 'profile'">
         <label>Имя <input v-model="form.name" maxlength="100" required autofocus></label>
@@ -652,6 +729,10 @@ async function save() {
             @input="form.hours = $event.target.value" required></label>
         </div>
         <label>Описание <input v-model="form.description" maxlength="500" required></label>
+        <label v-if="!modal.item">Вложения
+          <input type="file" multiple @change="entryFiles = Array.from($event.target.files)">
+          <span class="hint">До трёх файлов, до 5 МиБ каждый.</span>
+        </label>
       </template>
       <template v-else>
         <label>Название <input v-model="form.name" maxlength="160" required autofocus></label>
@@ -675,7 +756,7 @@ async function save() {
         <label class="checkbox"><input v-model="form.isActive" type="checkbox"> Активная запись</label>
       </template>
       <p v-if="formError" class="notice danger" role="alert">{{ formError }}</p>
-      <div v-if="modal.kind !== 'activity'" class="dialog-actions">
+      <div v-if="!savedCredentials && modal.kind !== 'activity' && modal.kind !== 'attachments'" class="dialog-actions">
         <button type="button" :disabled="busy" :autofocus="modal.removing" @click="dialog.close()">Отмена</button>
         <button :class="modal.removing ? 'destructive' : 'primary'"
           :disabled="busy || (!modal.removing && ((!modal.item && modal.kind === 'entry' && !activeTasks.length) ||

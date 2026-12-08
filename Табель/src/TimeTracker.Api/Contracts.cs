@@ -24,6 +24,7 @@ public sealed record TaskInput(
     [Range(1, int.MaxValue)] int? AssignedEmployeeId = null);
 
 public sealed record AdministratorInput([Required] bool? IsAdministrator);
+public sealed record SetEmployeePasswordInput([Required, StringLength(128, MinimumLength = 10)] string Password);
 
 public sealed record EntryInput(
     [Required] DateOnly? Date,
@@ -68,12 +69,15 @@ public sealed record TaskView(int Id, string Name, int ProjectId, string Project
 }
 
 public sealed record EntryView(int Id, DateOnly Date, decimal Hours, string Description,
-    int TaskId, string TaskName, bool TaskIsActive, int ProjectId, string ProjectName)
+    int TaskId, string TaskName, bool TaskIsActive, int ProjectId, string ProjectName, int AttachmentCount)
 {
     public static readonly Expression<Func<TimeEntry, EntryView>> Select = entry => new(
         entry.Id, entry.Date, entry.Hours, entry.Description,
-        entry.TaskId, entry.Task.Name, entry.Task.IsActive, entry.Task.ProjectId, entry.Task.Project.Name);
+        entry.TaskId, entry.Task.Name, entry.Task.IsActive, entry.Task.ProjectId, entry.Task.Project.Name,
+        entry.Attachments.Count);
 }
+
+public sealed record EntryAttachmentView(int Id, string Name, int Size);
 
 public sealed record DaySummary(DateOnly Date, decimal Hours, decimal TargetHours, string Status);
 

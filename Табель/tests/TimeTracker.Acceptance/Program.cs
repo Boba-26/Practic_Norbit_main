@@ -30,15 +30,19 @@ var firstId = Id(await Send(first, "GET", "sessions/current", 200));
 var secondId = Id(await Send(second, "GET", "sessions/current", 200));
 var firstRole = $"employees/{firstId}/administrator";
 var secondRole = $"employees/{secondId}/administrator";
+var secondPasswordPath = $"employees/{secondId}/password";
+const string changedPassword = "Changed-acceptance-2026!";
 var grant = new { isAdministrator = true };
 var revoke = new { isAdministrator = false };
 await Send(first, "GET", "employees", 403);
 await Send(first, "POST", "employees", 403, new { login = key, password = "Local-acceptance-2026!" });
+await Send(first, "PUT", secondPasswordPath, 403, new { password = changedPassword });
 await Send(first, "GET", $"employees/{secondId}/activity?date={day}", 403);
 await Send(first, "PUT", firstRole, 403, grant);
 await Send(first, "POST", "projects", 403, new { name = "Портал", code = key, isActive = true });
 Check(ownerProfile.GetProperty("role").GetString() == "owner", "Главный администратор создан");
 await Send(owner, "DELETE", $"employees/{Id(ownerProfile)}", 409);
+await Send(owner, "PUT", $"employees/{Id(ownerProfile)}/password", 409, new { password = changedPassword });
 await Send(owner, "PUT", $"employees/{Id(ownerProfile)}/administrator", 409, revoke);
 await Send(owner, "PUT", firstRole, 200, grant);
 var directory = await Send(first, "GET", "employees", 200);
@@ -220,12 +224,46 @@ Check(activity.GetProperty("start").GetString() == "2026-09-21"
     && activity.GetProperty("end").GetString() == "2026-12-13", "Границы календаря");
 var dateActivity = activityDays.EnumerateArray().Single(item => item.GetProperty("date").GetString() == day);
 CheckStatus(dateActivity, 24, "above");
-await Send(first, "DELETE", $"employees/{secondId}", 204);
+await Send(first, "PUT", secondPasswordPath, 204, new { password = changedPassword });
 await Send(second, "GET", "sessions/current", 401);
 await Send(second, "POST", "sessions", 401, new { login = "b" + key, password = "Local-acceptance-2026!" });
+await Send(second, "POST", "sessions", 200, new { login = "b" + key, password = changedPassword });
+await Send(first, "DELETE", $"employees/{secondId}", 204);
+await Send(second, "GET", "sessions/current", 401);
+await Send(second, "POST", "sessions", 401, new { login = "b" + key, password = changedPassword });
 var inactiveActivity = await Send(first, "GET", $"employees/{secondId}/activity?date={day}", 200);
 Check(inactiveActivity.GetProperty("totalHours").GetDecimal() == activity.GetProperty("totalHours").GetDecimal(),
     "Отключение аккаунта сохраняет статистику");
+
+const string attachmentDay = "2026-07-12";
+using (var multipart = new MultipartFormDataContent())
+{
+    multipart.Add(new StringContent(JsonSerializer.Serialize(Entry(alternate, 24, attachmentDay))), "entry");
+    multipart.Add(new StringContent("Проверка содержимого"), "files", "notes.txt");
+    using var response = await first.PostAsync("/api/v1/time-entries/with-attachments", multipart);
+    Check(response.StatusCode == HttpStatusCode.Created,
+        "Проводка с файлом должна создаться: " + await response.Content.ReadAsStringAsync());
+    var fileEntry = await response.Content.ReadFromJsonAsync<JsonElement>();
+    Check(fileEntry.GetProperty("attachmentCount").GetInt32() == 1, "Отображается количество вложений");
+    var listPath = $"time-entries/{Id(fileEntry)}/attachments";
+    var files = await Send(first, "GET", listPath, 200);
+    var downloadPath = listPath + "/" + Id(files[0]);
+    await Send(owner, "GET", listPath, 404);
+    await Send(owner, "GET", downloadPath, 404);
+    using var download = await first.GetAsync("/api/v1/" + downloadPath);
+    Check(download.Content.Headers.ContentDisposition?.DispositionType == "attachment"
+        && await download.Content.ReadAsStringAsync() == "Проверка содержимого", "Загружается исходный файл");
+
+    using var extra = new MultipartFormDataContent();
+    extra.Add(new StringContent(JsonSerializer.Serialize(Entry(alternate, 1, attachmentDay))), "entry");
+    extra.Add(new StringContent("Не должно сохраниться"), "files", "second.txt");
+    using var rejected = await first.PostAsync("/api/v1/time-entries/with-attachments", extra);
+    Check(rejected.StatusCode == HttpStatusCode.Conflict, "Вложения не обходят лимит 24 часа");
+    var saved = await Send(first, "GET", "time-entries?date=" + attachmentDay, 200);
+    Check(saved.GetProperty("totalCount").GetInt32() == 1, "Отклонённая проводка не появилась в журнале");
+    await Send(first, "DELETE", $"time-entries/{Id(fileEntry)}", 204);
+    await Send(first, "GET", downloadPath, 404);
+}
 await Send(first, "DELETE", "sessions/current", 204);
 await Send(first, "GET", "sessions/current", 401);
 

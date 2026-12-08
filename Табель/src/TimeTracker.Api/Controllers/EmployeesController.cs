@@ -63,7 +63,8 @@ public sealed class EmployeesController(TrackerDb db, IPasswordHasher<Employee> 
         var showDemoPasswords = EmployeeSession.IsLocalDemo(HttpContext, environment, configuration);
         return await db.Employees.AsNoTracking().OrderBy(item => item.Name)
             .Select(item => new EmployeeDirectoryItem(item.Id, item.Login, item.Name, item.Role, item.Avatar, item.IsEnabled,
-                showDemoPasswords && item.IsEnabled && item.IsDemo && (item.Login == "anna" || item.Login == "ivan" || item.Login == "maria")
+                showDemoPasswords && item.IsEnabled && item.IsDemo && !item.HasCustomPassword
+                    && (item.Login == "anna" || item.Login == "ivan" || item.Login == "maria")
                     ? DatabaseBootstrap.DemoEmployeePassword : null))
             .ToArrayAsync(ct);
     }
@@ -142,6 +143,45 @@ public sealed class EmployeesController(TrackerDb db, IPasswordHasher<Employee> 
             target.SessionKey = Guid.NewGuid().ToString("N");
             await db.SaveChangesAsync(ct);
         }
+        await transaction.CommitAsync(ct);
+        return NoContent();
+    }
+
+    /// <summary>Назначить новый пароль сотруднику и завершить его прежние сессии.</summary>
+    [HttpPut("{id:int}/password"), EnableRateLimiting("credentials")]
+    [ProducesResponseType(204)]
+    [ProducesResponseType(400)]
+    [ProducesResponseType(403)]
+    [ProducesResponseType(404)]
+    [ProducesResponseType(409)]
+    [ProducesResponseType(429)]
+    public async Task<IActionResult> SetPassword(int id, SetEmployeePasswordInput input, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var actorRole = await GetActorRole(ct);
+        if (actorRole is not (EmployeeRoles.Administrator or EmployeeRoles.Owner))
+        {
+            return Forbid();
+        }
+
+        var target = await db.Employees.FindAsync([id], ct);
+        if (target is null)
+        {
+            return NotFound();
+        }
+        if (!target.IsEnabled || target.Role == EmployeeRoles.Owner || id == EmployeeSession.GetEmployeeId(User))
+        {
+            return Problem(statusCode: 409, title: "Нельзя назначить пароль этому аккаунту.");
+        }
+        if (target.Role == EmployeeRoles.Administrator && actorRole != EmployeeRoles.Owner)
+        {
+            return Forbid();
+        }
+
+        target.PasswordHash = hasher.HashPassword(target, input.Password);
+        target.SessionKey = Guid.NewGuid().ToString("N");
+        target.HasCustomPassword = true;
+        await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return NoContent();
     }

@@ -238,3 +238,7 @@ dialog.activity-dialog { width: min(590px, calc(100vw - 28px)); }
 .activity-legend { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; color: var(--muted); font-size: .72rem; }
 .activity-legend i { width: 12px; height: 12px; }
 .activity-detail { color: #473181; font-weight: 650; }
+.file-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.file-list li { display: flex; justify-content: space-between; gap: 12px; min-width: 0; }
+.file-list a { overflow-wrap: anywhere; color: var(--indigo); }
+.file-list span { white-space: nowrap; }

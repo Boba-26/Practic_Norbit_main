@@ -8,6 +8,7 @@ public sealed class TrackerDb(DbContextOptions<TrackerDb> options) : DbContext(o
     public DbSet<WorkTask> Tasks => Set<WorkTask>();
     public DbSet<Employee> Employees => Set<Employee>();
     public DbSet<TimeEntry> TimeEntries => Set<TimeEntry>();
+    public DbSet<EntryAttachment> EntryAttachments => Set<EntryAttachment>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -22,6 +23,8 @@ public sealed class TrackerDb(DbContextOptions<TrackerDb> options) : DbContext(o
         model.Entity<TimeEntry>().HasOne<Employee>().WithMany()
             .HasForeignKey(entry => entry.EmployeeId).OnDelete(DeleteBehavior.Restrict);
         model.Entity<TimeEntry>().HasIndex(entry => new { entry.EmployeeId, entry.Date });
+        model.Entity<EntryAttachment>().HasOne(attachment => attachment.TimeEntry).WithMany(entry => entry.Attachments)
+            .HasForeignKey(attachment => attachment.TimeEntryId).OnDelete(DeleteBehavior.Cascade);
         model.Entity<TimeEntry>().Property(entry => entry.Hours).HasColumnType("TEXT");
         model.Entity<TimeEntry>().ToTable(table =>
             table.HasCheckConstraint("CK_TimeEntries_Hours", "CAST(Hours AS REAL) > 0 AND CAST(Hours AS REAL) <= 24"));
@@ -74,6 +77,7 @@ public sealed class Employee
     public bool IsDemo { get; set; }
     public bool IsEnabled { get; set; } = true;
     public string Avatar { get; set; } = "initials";
+    public bool HasCustomPassword { get; set; }
 }
 
 public sealed class TimeEntry
@@ -87,4 +91,15 @@ public sealed class TimeEntry
     // Провайдер SQLite сохраняет decimal в TEXT без преобразования в двоичную дробь.
     public decimal Hours { get; set; }
     public required string Description { get; set; }
+    public ICollection<EntryAttachment> Attachments { get; } = new List<EntryAttachment>();
+}
+
+public sealed class EntryAttachment
+{
+    public int Id { get; set; }
+    public int TimeEntryId { get; set; }
+    public TimeEntry TimeEntry { get; set; } = null!;
+    public required string Name { get; set; }
+    public int Size { get; set; }
+    public required byte[] Content { get; set; }
 }
