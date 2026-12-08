@@ -70,13 +70,13 @@ button:not(:disabled):hover { filter: brightness(.96); }
 .auth-form > p:not(.notice) { color: var(--muted); }
 .auth-form .primary { margin-top: 4px; }
 
-.shell { min-height: 100dvh; }
+.shell { min-height: 100dvh; --workspace-width: 1120px; }
 .masthead {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 21px;
-  padding: 13px max(24px, calc((100% - 1120px) / 2));
+  padding: 13px max(24px, calc((100% - var(--workspace-width)) / 2));
   background: var(--surface);
   border-bottom: 1px solid var(--rule);
 }
@@ -92,7 +92,7 @@ button:not(:disabled):hover { filter: brightness(.96); }
 .catalog-filter label { display: inline-grid; gap: 5px; }
 .avatar { display: grid; place-items: center; flex: 0 0 31px; height: 31px; border-radius: 50%; background: var(--soft); color: var(--indigo); font-size: .75rem; font-weight: 750; }
 .workspace { min-width: 0; }
-.content, .workspace-footer { width: min(1120px, calc(100% - 48px)); margin-inline: auto; }
+.content, .workspace-footer { width: min(var(--workspace-width), calc(100% - 48px)); margin-inline: auto; }
 .content { display: grid; gap: 16px; padding-block: clamp(22px, 4vw, 51px) 25px; }
 .workspace-footer { padding-block: 13px 22px; border-top: 1px solid var(--rule); color: var(--muted); font-size: .83rem; }
 .api-link { text-decoration: none; }
@@ -209,9 +209,11 @@ dialog form { display: grid; gap: 14px; }
   input, select, dialog textarea { font-size: 16px; }
   input[type=file] { max-width: 100%; }
 }
-@media (max-width: 375px) {
-  .masthead nav button { min-width: 0; }
+@media (max-width: 440px) {
   .masthead .nav-icon { display: none; }
+  .masthead nav button { font-size: .875rem; }
+}
+@media (max-width: 375px) {
   .profile .avatar { display: none; }
   .profile-identity small { display: none; }
   .masthead nav button { font-size: .8rem; }
@@ -350,4 +352,38 @@ dialog textarea { width: 100%; padding: 9px 10px; resize: vertical; font: inheri
   .shell .page-heading { flex-wrap: wrap; }
   .shell .profile .link-button { padding-inline: 5px; }
   .theme-button { width: 36px; }
+}
+
+@media (min-width: 1150px) {
+  .shell {
+    --workspace-width: clamp(1120px, 85vw, 1560px);
+    --workspace-text: clamp(1.0625rem, calc(.875rem + .24vw), 1.1875rem);
+    font-size: var(--workspace-text);
+  }
+  .shell .masthead { padding-block: 15px; }
+  .shell .brand { font-size: 2rem; }
+  .shell .brand-icon { width: 40px; height: 40px; flex-basis: 40px; }
+  .shell .profile strong { max-width: 190px; font-size: .95em; }
+  .shell .profile-identity small { font-size: .78em; }
+  .shell .avatar { flex-basis: 36px; height: 36px; font-size: .8em; }
+  .shell .content { gap: 20px; padding-top: clamp(30px, 3vw, 49px); }
+  .shell h1 { font-size: clamp(2.5rem, 3vw, 3.125rem); }
+  .shell h2 { font-size: 1.65rem; }
+  .shell table { font-size: inherit; }
+  .shell td { padding: 13px 20px; }
+  .shell th { padding: 12px 20px; font-size: .9em; }
+  .shell .badge, .shell .period-caption, .shell .week-hours, .shell .week-heading p,
+  .shell .workspace-footer, .shell .pagination { font-size: .85em; }
+  .shell .project-key, .shell .week-weekday { font-size: .78em; }
+  .shell .journal-summary { font-size: .9em; }
+  .shell .week-day { min-height: 106px; padding: 10px 14px; }
+  .shell .action-menu { font-size: inherit; }
+  .shell .theme-button { width: 46px; }
+  .shell .row-actions button, .shell .action-menu summary { min-height: 44px; }
+  .shell .page-heading .primary { min-height: 48px; }
+  dialog { width: min(560px, calc(100vw - 28px)); padding: 24px; font-size: 1.0625rem; }
+  dialog h2 { font-size: 1.55rem; }
+  dialog label { font-size: 1rem; }
+  dialog.activity-dialog { width: min(660px, calc(100vw - 28px)); }
+  dialog.review-dialog { width: min(760px, calc(100vw - 28px)); }
 }
