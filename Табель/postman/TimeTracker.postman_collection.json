@@ -734,7 +734,30 @@
       }
     },
     {
-      "name": "25 · Выйти",
+      "name": "25 · Сверить календарь недели",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const week = pm.response.json();",
+              "const selected = week.days.find(day => day.date === pm.collectionVariables.get('day'));",
+              "pm.test(\"Неделя содержит семь дней с понедельника по воскресенье\", () => { pm.expect(week.days).to.have.lengthOf(7); pm.expect(new Date(week.start + 'T00:00:00Z').getUTCDay()).to.eql(1); pm.expect(week.days[6].date).to.eql(week.end); });",
+              "pm.test(\"Календарь учитывает удаление проводки\", () => { pm.expect(selected.hours).to.eql(19.25); pm.expect(selected.status).to.eql('above'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/time-entries/week?date={{day}}"
+      }
+    },
+    {
+      "name": "26 · Выйти",
       "event": [
         {
           "listen": "test",

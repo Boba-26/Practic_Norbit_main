@@ -7,11 +7,13 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi.Models;
 using TimeTracker.Api;
 using TimeTracker.Api.Data;
+using TimeTracker.Api.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 var database = builder.Configuration.GetConnectionString("TimeTracker")
     ?? "Data Source=timetracker.db;Foreign Keys=True";
 builder.Services.AddDbContext<TrackerDb>(options => options.UseSqlite(database));
+builder.Services.AddScoped<TimeJournal>();
 builder.Services.AddScoped<IPasswordHasher<Employee>, PasswordHasher<Employee>>();
 builder.Services.AddProblemDetails();
 builder.Services.AddControllers();

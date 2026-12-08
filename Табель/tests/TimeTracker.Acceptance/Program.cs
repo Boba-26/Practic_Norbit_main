@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -13,12 +14,25 @@ const string month = "2026-12";
 const string otherDay = "2026-11-30";
 const string raceDay = "2026-12-09";
 const string precisionDay = "2026-12-10";
+const string weekStart = "2026-12-07";
+const string weekEnd = "2026-12-13";
+const string weekPath = "time-entries/week";
 
 await Send(guest, "GET", "time-entries", 401);
+await Send(guest, "GET", $"{weekPath}?date={day}", 401);
 await Send(first, "POST", "sessions", 401, new { login = key, password = "wrong" });
 await SignIn(first, "a" + key);
 await SignIn(second, "b" + key);
 await Send(first, "GET", "sessions/current", 200);
+foreach (var query in new[] { "", "?date=", "?date=08.12.2026", "?date=2026-02-29", "?date=2026-12-08T12:00:00", "?date=9999-12-31" })
+{
+    await Send(first, "GET", weekPath + query, 400);
+}
+var emptyWeek = await Week(first, day, weekStart, weekEnd);
+foreach (var summary in emptyWeek.EnumerateArray())
+{
+    CheckStatus(summary, 0, "below");
+}
 
 var project = Id(await Send(first, "POST", "projects", 201, new { name = "Портал", code = key, isActive = true }));
 var projectPath = $"projects/{project}";
@@ -57,6 +71,8 @@ var entryPath = $"time-entries/{entry}";
 await Summary(first, 3.25m, "below");
 var repeat = Id(await Send(first, "POST", "time-entries", 201, Entry(task, 4.75m)));
 await Summary(first, 8, "met");
+var metWeek = await Week(first, weekEnd, weekStart, weekEnd);
+CheckStatus(metWeek[1], 8, "met");
 var secondProjectEntry = Id(await Send(first, "POST", "time-entries", 201, Entry(alternate, 16)));
 await Summary(first, 24, "above");
 await Send(first, "POST", "time-entries", 409, Entry(alternate, 0.01m));
@@ -71,6 +87,10 @@ await Send(first, "PUT", $"time-entries/{secondProjectEntry}", 409, Entry(task, 
 await Send(first, "PUT", entryPath, 200, Entry(task, 3, otherDay));
 await Send(first, "DELETE", taskPath, 409);
 await Summary(first, 20.75m, "above");
+var updatedWeek = await Week(first, weekStart, weekStart, weekEnd);
+CheckStatus(updatedWeek[1], 20.75m, "above");
+var previousWeek = await Week(first, otherDay, otherDay, "2026-12-06");
+CheckStatus(previousWeek[0], 3, "below");
 
 var monthly = await Send(first, "GET", $"time-entries?month={month}&pageSize=1", 200);
 Check(monthly.GetProperty("totalCount").GetInt32() == 2, "Количество за месяц");
@@ -101,6 +121,10 @@ var exactEntry = await Send(second, "POST", "time-entries", 201, Entry(alternate
 Check(exactEntry.GetProperty("hours").GetDecimal() == smallestHour, "Дробная длительность сохранена точно");
 var exactDay = await Send(second, "GET", $"time-entries?date={precisionDay}", 200);
 Check(exactDay.GetProperty("day").GetProperty("status").GetString() == "above", "Статус учитывает даже минимальное превышение нормы");
+var secondWeek = await Week(second, precisionDay, weekStart, weekEnd);
+CheckStatus(secondWeek[1], 24, "above");
+Check(secondWeek[3].GetProperty("status").GetString() == "above",
+    "Недельный статус использует точную сумму при минимальном превышении 8 часов");
 
 using (var request1 = Request("POST", "time-entries", Entry(alternate, 13, raceDay)))
 using (var request2 = Request("POST", "time-entries", Entry(alternate, 13, raceDay)))
@@ -112,9 +136,25 @@ using (var request2 = Request("POST", "time-entries", Entry(alternate, 13, raceD
         "При параллельной записи обе операции не должны пройти");
 }
 await Summary(first, 13, "above", raceDay);
+var concurrentWeek = await Week(first, raceDay, weekStart, weekEnd);
+CheckStatus(concurrentWeek[1], 20.75m, "above");
+CheckStatus(concurrentWeek[2], 13, "above");
+CheckStatus(concurrentWeek[3], 0, "below");
+
+// Воскресенье входит в ту же неделю при смене года. Следующий понедельник открывает отдельный период.
+await Send(first, "POST", "time-entries", 201, Entry(alternate, 2.5m, "2026-12-31"));
+await Send(first, "POST", "time-entries", 201, Entry(alternate, 8, "2027-01-03"));
+await Send(first, "POST", "time-entries", 201, Entry(alternate, 9, "2027-01-04"));
+var yearBoundary = await Week(first, "2027-01-03", "2026-12-28", "2027-01-03");
+CheckStatus(yearBoundary[3], 2.5m, "below");
+CheckStatus(yearBoundary[6], 8, "met");
+var nextWeek = await Week(first, "2027-01-04", "2027-01-04", "2027-01-10");
+CheckStatus(nextWeek[0], 9, "above");
 
 await Send(first, "DELETE", $"time-entries/{repeat}", 204);
 await Send(first, "DELETE", $"time-entries/{repeat}", 404);
+var afterDelete = await Week(first, day, weekStart, weekEnd);
+CheckStatus(afterDelete[1], 16, "above");
 var disposableProject = Id(await Send(first, "POST", "projects", 201, new { name = "Архив", code = "X" + key, isActive = false }));
 var disposableTask = Id(await Send(first, "POST", "tasks", 201, new { name = "Архив", projectId = disposableProject, isActive = false }));
 await Send(first, "DELETE", $"tasks/{disposableTask}", 204);
@@ -126,6 +166,10 @@ using var swagger = await guest.GetAsync("/swagger/v1/swagger.json");
 swagger.EnsureSuccessStatusCode();
 var openApi = await swagger.Content.ReadFromJsonAsync<JsonElement>();
 var paths = openApi.GetProperty("paths");
+var weekOperation = paths.GetProperty("/api/v1/" + weekPath).GetProperty("get");
+Check(weekOperation.TryGetProperty("summary", out _), "Swagger содержит описание недельного календаря");
+Check(weekOperation.GetProperty("responses").TryGetProperty("400", out _),
+    "Swagger документирует неверную дату недели");
 foreach (var route in new[] { "projects", "tasks", "time-entries", "employees", "sessions" })
 {
     Check(paths.GetProperty("/api/v1/" + route).GetProperty("post").TryGetProperty("summary", out _),
@@ -153,7 +197,30 @@ async Task SignIn(HttpClient client, string login)
 async Task Summary(HttpClient client, decimal hours, string status, string date = day)
 {
     var response = await Send(client, "GET", "time-entries?date=" + date, 200);
-    var summary = response.GetProperty("day");
+    CheckStatus(response.GetProperty("day"), hours, status);
+}
+
+async Task<JsonElement> Week(HttpClient client, string anchor, string start, string end)
+{
+    var response = await Send(client, "GET", $"{weekPath}?date={anchor}", 200);
+    Check(response.GetProperty("start").GetString() == start, $"Начало недели для {anchor}: {start}");
+    Check(response.GetProperty("end").GetString() == end, $"Конец недели для {anchor}: {end}");
+    var days = response.GetProperty("days");
+    Check(days.GetArrayLength() == 7, "Календарь содержит семь дней");
+    var monday = DateOnly.ParseExact(start, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+    for (var index = 0; index < days.GetArrayLength(); index++)
+    {
+        var expectedDate = monday.AddDays(index).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        Check(days[index].GetProperty("date").GetString() == expectedDate, $"Позиция календаря {index}: {expectedDate}");
+        Check(days[index].GetProperty("targetHours").GetDecimal() == 8, $"Норма за {expectedDate}: 8 часов");
+    }
+
+    return days;
+}
+
+static void CheckStatus(JsonElement summary, decimal hours, string status)
+{
+    var date = summary.GetProperty("date").GetString();
     Check(summary.GetProperty("hours").GetDecimal() == hours, $"Часы за {date}: {hours}");
     Check(summary.GetProperty("status").GetString() == status, $"Статус за {date}: {status}");
 }
@@ -171,6 +238,11 @@ static async Task<JsonElement> Send(HttpClient client, string method, string pat
     using var response = await client.SendAsync(request);
     var payload = await response.Content.ReadAsStringAsync();
     Check((int)response.StatusCode == expected, $"{method} {path}: ожидался {expected}, получен {response.StatusCode}. {payload}");
+    if (expected == 200 && method == "GET"
+        && (path.StartsWith("time-entries", StringComparison.Ordinal) || path == "sessions/current"))
+    {
+        Check(response.Headers.CacheControl?.NoStore == true, $"{method} {path}: данные сотрудника нельзя кешировать");
+    }
     if (expected == 201 && path != "employees")
     {
         Check(response.Headers.Location is not null, $"{method} {path}: заголовок Location");

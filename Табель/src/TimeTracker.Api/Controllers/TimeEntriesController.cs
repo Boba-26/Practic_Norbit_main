@@ -3,23 +3,17 @@ using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
-using TimeTracker.Api.Data;
+using TimeTracker.Api.Services;
 
 namespace TimeTracker.Api.Controllers;
 
 /// <summary>Личный журнал проводок сотрудника.</summary>
 [ApiController, Authorize, Route("api/v1/time-entries")]
 [Produces("application/json")]
-public sealed class TimeEntriesController(TrackerDb db) : ControllerBase
+[ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
+public sealed class TimeEntriesController(TimeJournal journal) : ControllerBase
 {
-    private const decimal DailyLimit = 24m;
-    private const decimal DailyTarget = 8m;
-    private static readonly System.Numerics.BigInteger LimitUnits = HourTotals.ToUnits(DailyLimit);
-    private static readonly System.Numerics.BigInteger TargetUnits = HourTotals.ToUnits(DailyTarget);
     private int EmployeeId => int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!, CultureInfo.InvariantCulture);
-    private IQueryable<TimeEntry> OwnEntries => db.TimeEntries.Where(entry => entry.EmployeeId == EmployeeId);
 
     /// <summary>Получить проводки и сумму часов за всё время, день или месяц.</summary>
     /// <param name="date">Календарная дата в формате yyyy-MM-dd.</param>
@@ -45,7 +39,7 @@ public sealed class TimeEntriesController(TrackerDb db) : ControllerBase
         }
 
         DateOnly? selectedDay = null;
-        var query = OwnEntries.AsNoTracking();
+        DateOnly? monthStart = null;
         if (hasDate)
         {
             if (Request.Query[nameof(date)].Count != 1 || !TryDate(date, out var day))
@@ -54,7 +48,6 @@ public sealed class TimeEntriesController(TrackerDb db) : ControllerBase
             }
 
             selectedDay = day;
-            query = query.Where(entry => entry.Date == day);
         }
 
         if (hasMonth)
@@ -64,26 +57,29 @@ public sealed class TimeEntriesController(TrackerDb db) : ControllerBase
                 return Problem(statusCode: 400, title: "Месяц должен иметь формат ГГГГ-ММ.");
             }
 
-            var end = new DateOnly(start.Year, start.Month, DateTime.DaysInMonth(start.Year, start.Month));
-            query = query.Where(entry => entry.Date >= start && entry.Date <= end);
+            monthStart = start;
         }
 
-        // Один снимок данных для суммы, количества и строк страницы.
-        await db.Database.OpenConnectionAsync(ct);
-        var connection = (SqliteConnection)db.Database.GetDbConnection();
-        await using var snapshot = connection.BeginTransaction(deferred: true);
-        await db.Database.UseTransactionAsync(snapshot, ct);
-        var count = await query.CountAsync(ct);
-        var units = await HourTotals.SumAsync(query, ct);
-        var total = HourTotals.ToDecimal(units);
-        var items = await query.OrderByDescending(entry => entry.Date).ThenByDescending(entry => entry.Id)
-            .Skip((page - 1) * pageSize).Take(pageSize).Select(EntryView.Select).ToArrayAsync(ct);
-        await snapshot.CommitAsync(ct);
+        return await journal.ListAsync(EmployeeId, selectedDay, monthStart, page, pageSize, ct);
+    }
 
-        var summary = selectedDay is { } selected
-            ? new DaySummary(selected, total, DailyTarget, units < TargetUnits ? "below" : units == TargetUnits ? "met" : "above")
-            : null;
-        return new EntryPage(items, page, pageSize, count, total, summary);
+    /// <summary>Получить личные итоги за неделю выбранной даты, включая дни без проводок.</summary>
+    /// <param name="date">Любой день недели в формате yyyy-MM-dd.</param>
+    /// <param name="ct">Токен отмены запроса.</param>
+    /// <response code="400">Дата отсутствует, задана несколько раз, имеет неверный формат или недоступна полная неделя.</response>
+    [HttpGet("week")]
+    [ProducesResponseType(400)]
+    public async Task<ActionResult<WeekSummary>> Week([FromQuery, Required] string date, CancellationToken ct)
+    {
+        if (Request.Query[nameof(date)].Count != 1 || !TryDate(date, out var selected))
+        {
+            return Problem(statusCode: 400, title: "Укажите одну дату в формате ГГГГ-ММ-ДД.");
+        }
+
+        var week = await journal.WeekAsync(EmployeeId, selected, ct);
+        return week is null
+            ? Problem(statusCode: 400, title: "Для выбранной даты полная календарная неделя недоступна.")
+            : week;
     }
 
     /// <summary>Получить свою проводку по идентификатору.</summary>
@@ -91,7 +87,7 @@ public sealed class TimeEntriesController(TrackerDb db) : ControllerBase
     [ProducesResponseType(404)]
     public async Task<ActionResult<EntryView>> Get(int id, CancellationToken ct)
     {
-        var entry = await FindView(id, ct);
+        var entry = await journal.FindAsync(EmployeeId, id, ct);
         return entry is null ? NotFound() : entry;
     }
 
@@ -123,68 +119,28 @@ public sealed class TimeEntriesController(TrackerDb db) : ControllerBase
     [ProducesResponseType(404)]
     public async Task<IActionResult> Delete(int id, CancellationToken ct)
     {
-        var changed = await OwnEntries.Where(entry => entry.Id == id).ExecuteDeleteAsync(ct);
-        return changed == 0 ? NotFound() : NoContent();
+        return await journal.DeleteAsync(EmployeeId, id, ct) ? NoContent() : NotFound();
     }
 
     private async Task<ActionResult<EntryView>> Write(int? id, EntryInput input, CancellationToken ct)
     {
-        // SQLite захватывает право записи до чтения суммы и состояния задач.
-        // Параллельная запись ждёт завершения этой транзакции и проверяет уже обновлённые данные.
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var entry = id is null ? null : await OwnEntries.Include(item => item.Task)
-            .SingleOrDefaultAsync(item => item.Id == id.Value, ct);
-        if (id is not null && entry is null)
+        var result = await journal.SaveAsync(EmployeeId, id, input, ct);
+        return result.Status switch
         {
-            return NotFound();
-        }
-
-        if (entry is { Task.IsActive: false } && entry.TaskId != input.TaskId)
-        {
-            return Problem(statusCode: 409, title: "Задачу существующей проводки нельзя изменить после её деактивации.");
-        }
-
-        var task = await db.Tasks.FindAsync([input.TaskId], ct);
-        if (task is null)
-        {
-            return Problem(statusCode: 404, title: "Задача не найдена.");
-        }
-
-        if (!task.IsActive && entry?.TaskId != task.Id)
-        {
-            return Problem(statusCode: 409, title: "Выберите активную задачу.");
-        }
-
-        var date = input.Date!.Value;
-        var excludedId = id.GetValueOrDefault();
-        var entriesForDay = OwnEntries.Where(item => item.Date == date && item.Id != excludedId);
-        var currentUnits = await HourTotals.SumAsync(entriesForDay, ct);
-        if (currentUnits + HourTotals.ToUnits(input.Hours) > LimitUnits)
-        {
-            var available = HourTotals.ToDecimal(LimitUnits - currentUnits);
-            return Problem(statusCode: 409, title: "Сумма проводок за день не может превышать 24 часа.",
-                detail: $"На выбранную дату доступно {available:G29} ч.");
-        }
-
-        if (entry is null)
-        {
-            entry = new TimeEntry { EmployeeId = EmployeeId, Description = "" };
-            db.TimeEntries.Add(entry);
-        }
-
-        entry.Date = date;
-        entry.TaskId = task.Id;
-        entry.Hours = input.Hours;
-        entry.Description = input.Description.Trim();
-        await db.SaveChangesAsync(ct);
-        var view = (await FindView(entry.Id, ct))!;
-        await transaction.CommitAsync(ct);
-
-        return id is null ? CreatedAtAction(nameof(Get), new { id = entry.Id }, view) : view;
+            EntryWriteStatus.EntryMissing => NotFound(),
+            EntryWriteStatus.TaskMissing => Problem(statusCode: 404, title: "Задача не найдена."),
+            EntryWriteStatus.TaskLocked => Problem(statusCode: 409,
+                title: "Задачу существующей проводки нельзя изменить после её деактивации."),
+            EntryWriteStatus.TaskInactive => Problem(statusCode: 409, title: "Выберите активную задачу."),
+            EntryWriteStatus.DailyLimitExceeded => Problem(statusCode: 409,
+                title: "Сумма проводок за день не может превышать 24 часа.",
+                detail: $"На выбранную дату доступно {result.AvailableHours:G29} ч."),
+            EntryWriteStatus.Saved when result.Entry is { } entry && id is null =>
+                CreatedAtAction(nameof(Get), new { id = entry.Id }, entry),
+            EntryWriteStatus.Saved when result.Entry is { } entry => entry,
+            _ => throw new InvalidOperationException("Сохранение проводки не вернуло результат.")
+        };
     }
-
-    private Task<EntryView?> FindView(int id, CancellationToken ct) =>
-        OwnEntries.AsNoTracking().Where(entry => entry.Id == id).Select(EntryView.Select).SingleOrDefaultAsync(ct);
 
     private static bool TryDate(string? value, out DateOnly date) =>
         DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);

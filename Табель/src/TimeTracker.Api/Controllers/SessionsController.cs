@@ -13,6 +13,7 @@ namespace TimeTracker.Api.Controllers;
 /// <summary>Вход, выход и получение текущего сотрудника.</summary>
 [ApiController, Authorize, Route("api/v1/sessions")]
 [Produces("application/json")]
+[ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
 public sealed class SessionsController(TrackerDb db, IPasswordHasher<Employee> hasher) : ControllerBase
 {
     /// <summary>Войти и получить cookie сессии.</summary>

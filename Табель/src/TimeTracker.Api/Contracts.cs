@@ -59,5 +59,9 @@ public sealed record EntryView(int Id, DateOnly Date, decimal Hours, string Desc
 }
 
 public sealed record DaySummary(DateOnly Date, decimal Hours, decimal TargetHours, string Status);
+
+/// <summary>Итоги семи календарных дней личного журнала, с понедельника по воскресенье.</summary>
+public sealed record WeekSummary(DateOnly Start, DateOnly End, IReadOnlyList<DaySummary> Days);
+
 public sealed record EntryPage(IReadOnlyList<EntryView> Items, int Page, int PageSize,
     int TotalCount, decimal TotalHours, DaySummary? Day);

@@ -1,6 +1,8 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { api } from './api'
+import { shiftCalendarDate } from './calendar'
+import WeekLedger from './WeekLedger.vue'
 
 function calendarDate() {
   const local = new Date()
@@ -21,6 +23,9 @@ const page = ref(1)
 const projects = ref([])
 const tasks = ref([])
 const journal = ref(null)
+const week = ref(null)
+const weekLoading = ref(false)
+const weekFailed = ref(false)
 const loading = ref(false)
 const busy = ref(false)
 const message = ref('')
@@ -30,6 +35,7 @@ const modal = ref(null)
 const formError = ref('')
 const form = ref({})
 let journalRequest = 0
+let weekRequest = 0
 
 const tabs = [
   { id: 'journal', name: 'Журнал', icon: '◷' },
@@ -41,11 +47,13 @@ const filters = [
 ]
 const statusText = { below: 'Ниже нормы', met: 'Норма выполнена', above: 'Выше нормы' }
 const kinds = {
-  entry: { path: 'time-entries', title: 'Проводка', newTitle: 'Добавить проводку' },
+  entry: { path: 'time-entries', title: 'Проводка', newTitle: 'Записать время' },
   project: { path: 'projects', title: 'Проект', newTitle: 'Добавить проект' },
   task: { path: 'tasks', title: 'Задача', newTitle: 'Добавить задачу' },
 }
+const dateForNewEntry = computed(() => filter.value === 'day' && selectedDay.value ? selectedDay.value : today)
 const decimalHours = /^(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/
+const projectsById = computed(() => new Map(projects.value.map(project => [project.id, project])))
 const activeTasks = computed(() => tasks.value.filter(item => item.isActive))
 const taskGroups = computed(() => projects.value.map(project => ({
   ...project,
@@ -67,7 +75,7 @@ const displayRowDate = value => formatRowDate.format(new Date(value + 'T12:00:00
 const heading = computed(() => {
   if (tab.value === 'projects') return ['Проекты', 'Справочник проектов компании', 'project']
   if (tab.value === 'tasks') return ['Задачи', 'Справочник задач по проектам', 'task']
-  return ['Рабочее время', 'Ваш журнал списания часов по задачам', 'entry']
+  return ['Журнал времени', '', 'entry']
 })
 
 function handleError(failure, target = error) {
@@ -81,8 +89,12 @@ function handleError(failure, target = error) {
 
 function clearSession() {
   ++journalRequest
+  ++weekRequest
   employee.value = null
   journal.value = null
+  week.value = null
+  weekLoading.value = false
+  weekFailed.value = false
   projects.value = []
   tasks.value = []
   page.value = 1
@@ -136,8 +148,35 @@ async function loadJournal() {
   }
 }
 
+async function loadWeek() {
+  const request = ++weekRequest
+  const anchor = selectedDay.value
+  weekFailed.value = false
+  const inLoadedWeek = week.value && anchor >= week.value.start && anchor <= week.value.end
+  if (filter.value !== 'day' || !anchor) {
+    week.value = null
+    weekLoading.value = false
+    return
+  }
+  if (!inLoadedWeek) week.value = null
+  weekLoading.value = true
+  try {
+    const result = await api('time-entries/week?' + new URLSearchParams({ date: anchor }))
+    if (request === weekRequest && employee.value) week.value = result
+  } catch (failure) {
+    if (request !== weekRequest) return
+    if (failure.status === 401) handleError(failure)
+    else {
+      week.value = null
+      weekFailed.value = true
+    }
+  } finally {
+    if (request === weekRequest) weekLoading.value = false
+  }
+}
+
 async function refresh() {
-  await Promise.all([loadCatalogs(), loadJournal()])
+  await Promise.all([loadCatalogs(), loadJournal(), loadWeek()])
 }
 
 function changePeriod() {
@@ -154,9 +193,8 @@ function changePage(amount) {
 }
 
 function moveDay(amount) {
-  const date = new Date(selectedDay.value + 'T12:00:00Z')
-  date.setUTCDate(date.getUTCDate() + amount)
-  selectedDay.value = date.toISOString().slice(0, 10)
+  const next = shiftCalendarDate(selectedDay.value, amount)
+  if (next) selectedDay.value = next
 }
 
 function openTab(nextTab) {
@@ -166,7 +204,10 @@ function openTab(nextTab) {
 }
 
 watch([filter, selectedDay, selectedMonth], () => {
-  if (employee.value) changePeriod()
+  if (employee.value) {
+    changePeriod()
+    loadWeek()
+  }
 })
 
 onMounted(async () => {
@@ -205,14 +246,19 @@ async function logout() {
   }
 }
 
-async function openForm(kind, item = null, removing = false) {
+async function openForm(kind, item = null, removing = false, repeatSource = null) {
   error.value = ''
   message.value = ''
   formError.value = ''
-  modal.value = { kind, item, removing }
+  modal.value = { kind, item, removing, repeating: Boolean(repeatSource) }
   if (kind === 'entry') {
-    form.value = item ? { taskId: item.taskId, date: item.date, hours: item.hours, description: item.description }
-      : { taskId: '', date: filter.value === 'day' && selectedDay.value ? selectedDay.value : today, hours: '', description: '' }
+    const source = item ?? repeatSource
+    form.value = {
+      taskId: source?.taskId ?? '',
+      date: item?.date ?? dateForNewEntry.value,
+      hours: source?.hours ?? '',
+      description: source?.description ?? '',
+    }
   } else if (kind === 'project') {
     form.value = item ? { name: item.name, code: item.code, isActive: item.isActive }
       : { name: '', code: '', isActive: true }
@@ -262,9 +308,10 @@ async function save() {
     <section class="auth-cover" aria-label="Табель">
       <div class="brand"><span class="brand-icon" aria-hidden="true">◷</span> Табель</div>
       <div class="auth-copy">
-        <h1>Учёт рабочего времени</h1>
-        <p>Записывайте часы по задачам и сверяйте итог с дневной нормой.</p>
+        <h1>Журнал<br>рабочего времени</h1>
+        <p>Проекты, задачи и учёт часов по дням.</p>
       </div>
+      <div class="auth-ledger" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     </section>
     <section class="auth-panel">
       <form class="auth-form" @submit.prevent="authenticate">
@@ -287,7 +334,7 @@ async function save() {
 
   <div v-else class="shell">
     <a class="skip-link" href="#workspace">К содержимому</a>
-    <aside class="sidebar">
+    <header class="masthead">
       <div class="brand"><span class="brand-icon" aria-hidden="true">◷</span> Табель</div>
       <nav aria-label="Разделы табеля">
         <button v-for="item in tabs" :key="item.id" :class="{ current: tab === item.id }"
@@ -295,19 +342,14 @@ async function save() {
           <span class="nav-icon" aria-hidden="true">{{ item.icon }}</span>{{ item.name }}
         </button>
       </nav>
-      <a class="api-link" href="/swagger/index.html" target="_blank" rel="noopener">Документация API <span aria-hidden="true">↗</span></a>
-    </aside>
+      <div class="profile"><span class="avatar" aria-hidden="true">{{ avatar }}</span><strong>{{ employee.name }}</strong>
+        <button type="button" class="link-button" @click="logout">Выйти</button></div>
+    </header>
 
     <main id="workspace" class="workspace" tabindex="-1">
-      <header class="topbar">
-        <span class="workspace-label">Личный кабинет</span>
-        <div class="profile"><span class="avatar" aria-hidden="true">{{ avatar }}</span><strong>{{ employee.name }}</strong>
-          <button type="button" class="link-button" @click="logout">Выйти</button></div>
-      </header>
-
       <div class="content">
         <div class="page-heading">
-          <div><h1>{{ heading[0] }}</h1><p>{{ heading[1] }}</p></div>
+          <div><h1>{{ heading[0] }}</h1><p v-if="heading[1]">{{ heading[1] }}</p></div>
           <button class="primary" @click="openForm(heading[2])">
             <span aria-hidden="true">＋</span> {{ kinds[heading[2]].newTitle }}
           </button>
@@ -331,37 +373,31 @@ async function save() {
             <input v-if="filter === 'month'" v-model="selectedMonth" type="month" aria-label="Месяц журнала" min="0001-01" max="9999-12">
           </div>
 
-          <div v-if="journal" class="metrics" :class="{ 'metrics-period': !day }">
-            <section class="metric metric-hours" aria-label="Итог по часам">
-              <div class="metric-label">{{ day ? 'Часы за день' : 'Часы за период' }}</div>
-              <div class="metric-value">
-                <strong>{{ formatHours(journal.totalHours) }}</strong>
-                <span>{{ day ? 'из ' + formatHours(day.targetHours) + ' ч' : 'ч' }}</span>
-              </div>
-              <template v-if="day">
-                <progress :class="day.status" :value="Math.min(journal.totalHours, day.targetHours)"
-                  :max="day.targetHours" aria-label="Выполнение дневной нормы"></progress>
-                <span class="badge" :class="day.status"><i></i>{{ statusText[day.status] }}</span>
-              </template>
-            </section>
-            <section class="metric metric-count" aria-label="Количество проводок">
-              <span class="metric-label">Проводки за период</span>
-              <div class="metric-value"><strong>{{ journal.totalCount }}</strong></div>
-              <span v-if="day" class="metric-date">{{ displayDate(day.date) }}</span>
-            </section>
-          </div>
+          <WeekLedger v-if="filter === 'day' && selectedDay" :week="week" :selected="selectedDay" :today="today"
+            :loading="weekLoading" :failed="weekFailed" @select="selectedDay = $event" @move="moveDay" @retry="loadWeek" />
 
           <section class="card" :aria-busy="loading">
-            <div class="card-heading"><h2>Проводки</h2><span v-if="day">{{ displayDate(day.date) }}</span></div>
-            <div v-if="rows.length" class="table-wrap" role="region" aria-label="Таблица проводок" tabindex="0">
-              <table>
-                <thead><tr><th>Дата</th><th>Задача / проект</th><th>Описание</th><th>Часы</th><th>Действия</th></tr></thead>
-                <tbody>
-                  <tr v-for="item in rows" :key="item.id">
-                    <td class="nowrap"><time :datetime="item.date">{{ displayRowDate(item.date) }}</time></td>
-                    <td><strong>{{ item.taskName }}</strong><small>{{ item.projectName }}</small></td>
-                    <td class="description">{{ item.description }}</td><td class="hours">{{ formatHours(item.hours) }} ч</td>
-                    <td><div class="row-actions">
+            <header class="card-heading"><div><h2>Проводки</h2><p v-if="day" class="period-caption">{{ displayDate(day.date) }}</p></div>
+              <div v-if="journal" class="journal-summary" aria-label="Итог по часам">
+                <span class="summary-count">Проводок: {{ journal.totalCount }}</span>
+                <span class="summary-hours"><strong>{{ formatHours(journal.totalHours) }}</strong>
+                  {{ day ? 'из ' + formatHours(day.targetHours) + ' ч' : 'ч' }}</span>
+                <span v-if="day" class="badge" :class="day.status"><i></i>{{ statusText[day.status] }}</span>
+              </div>
+            </header>
+            <div v-if="rows.length" class="table-wrap">
+              <table class="entry-table" role="table" aria-label="Проводки за выбранный период">
+                <thead><tr><th scope="col">Дата</th><th scope="col">Проект и задача</th><th scope="col">Описание</th><th scope="col">Часы</th><th scope="col">Действия</th></tr></thead>
+                <tbody role="rowgroup">
+                  <tr v-for="item in rows" :key="item.id" role="row">
+                    <td class="entry-date nowrap" role="cell"><time :datetime="item.date">{{ displayRowDate(item.date) }}</time></td>
+                    <td class="entry-task" role="cell">
+                      <small><span v-if="projectsById.get(item.projectId)?.code" class="project-key">{{ projectsById.get(item.projectId).code }}</span>{{ item.projectName }}</small>
+                      <strong>{{ item.taskName }}</strong>
+                    </td>
+                    <td class="description" role="cell">{{ item.description }}</td><td class="hours" role="cell">{{ formatHours(item.hours) }} ч</td>
+                    <td class="entry-actions" role="cell"><div class="row-actions">
+                      <button v-if="item.taskIsActive" @click="openForm('entry', null, false, item)">Повторить</button>
                       <button @click="openForm('entry', item)">Изменить</button>
                       <button class="delete-link" @click="openForm('entry', item, true)">Удалить</button>
                     </div></td>
@@ -390,7 +426,8 @@ async function save() {
               <thead><tr><th>Название</th><th>{{ tab === 'projects' ? 'Код' : 'Проект' }}</th><th>Статус</th><th>Действия</th></tr></thead>
               <tbody>
                 <tr v-for="item in (tab === 'projects' ? projects : tasks)" :key="item.id">
-                  <td><strong>{{ item.name }}</strong></td><td>{{ item.code ?? item.projectName }}</td>
+                  <td><strong>{{ item.name }}</strong></td>
+                  <td><span v-if="item.code || projectsById.get(item.projectId)?.code" class="project-key">{{ item.code ?? projectsById.get(item.projectId).code }}</span>{{ item.projectName }}</td>
                   <td><span class="badge" :class="item.isActive ? 'met' : 'inactive'"><i></i>{{ item.isActive ? 'Активен' : 'Неактивен' }}</span></td>
                   <td><div class="row-actions">
                     <button @click="openForm(heading[2], item)">Изменить</button>
@@ -406,13 +443,14 @@ async function save() {
           </div>
         </section>
       </div>
+      <footer class="workspace-footer"><a class="api-link" href="/swagger/index.html" target="_blank" rel="noopener">Документация API <span aria-hidden="true">↗</span></a></footer>
     </main>
   </div>
 
   <dialog ref="dialog" aria-labelledby="modal-heading" @cancel="busy && $event.preventDefault()">
     <form v-if="modal" @submit.prevent="save">
       <div class="dialog-heading">
-        <h2 id="modal-heading">{{ modal.removing ? 'Подтвердите удаление' : modal.item ? 'Редактирование' : kinds[modal.kind].newTitle }}</h2>
+        <h2 id="modal-heading">{{ modal.removing ? 'Подтвердите удаление' : modal.item ? 'Редактирование' : modal.repeating ? 'Повторить проводку' : kinds[modal.kind].newTitle }}</h2>
         <button type="button" class="link-button" aria-label="Закрыть" :disabled="busy" @click="dialog.close()">✕</button>
       </div>
       <p v-if="modal.removing">Удалить «{{ modal.item.name ?? modal.item.description }}»?</p>
