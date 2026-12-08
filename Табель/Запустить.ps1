@@ -3,13 +3,14 @@ $ErrorActionPreference = 'Stop'
 # Используем путь скрипта, чтобы запуск работал из любого текущего каталога.
 $webPath = Join-Path $PSScriptRoot 'web'
 $projectPath = Join-Path $PSScriptRoot 'src/TimeTracker.Api/TimeTracker.Api.csproj'
+$npmCommand = if ($env:OS -eq 'Windows_NT') { 'npm.cmd' } else { 'npm' }
 
 Push-Location $webPath
 try {
-    & npm.cmd ci
+    & $npmCommand ci
     if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить зависимости Vue.' }
 
-    & npm.cmd run build
+    & $npmCommand run build
     if ($LASTEXITCODE -ne 0) { throw 'Не удалось собрать интерфейс Vue.' }
 }
 finally {

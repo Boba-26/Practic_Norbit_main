@@ -684,18 +684,18 @@ async function save() {
 
         <section v-else-if="tab === 'employees'" class="card">
           <div class="table-wrap" role="region" aria-label="Список сотрудников" tabindex="0">
-            <table>
-              <thead><tr><th>Сотрудник</th><th>Логин</th><th>Роль</th><th>Действия</th></tr></thead>
-              <tbody>
-                <tr v-for="person in employees" :key="person.id">
-                  <td><div class="directory-person">
+            <table class="catalog-table directory-table" role="table" aria-label="Сотрудники">
+              <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Сотрудник</th><th scope="col" role="columnheader">Логин</th><th scope="col" role="columnheader">Роль</th><th scope="col" role="columnheader">Действия</th></tr></thead>
+              <tbody role="rowgroup">
+                <tr v-for="person in employees" :key="person.id" role="row">
+                  <td class="catalog-name" role="cell"><div class="directory-person">
                     <span class="avatar" :data-avatar="person.avatar" aria-hidden="true">{{ avatarFor(person) }}</span>
                     <strong>{{ person.name }}</strong>
-                  </div></td><td>{{ person.login }}</td>
-                  <td><span class="badge" :class="person.role === 'employee' ? 'inactive' : 'met'">
+                  </div></td><td class="catalog-meta directory-login" role="cell">{{ person.login }}</td>
+                  <td class="catalog-status" role="cell"><span class="badge" :class="person.role === 'employee' ? 'inactive' : 'met'">
                     {{ roleLabels[person.role] }}
                   </span></td>
-                  <td><div class="row-actions">
+                  <td class="catalog-actions" role="cell"><div class="row-actions">
                     <button @click="openActivity(person)">Активность</button>
                     <details v-if="person.role !== 'owner' && (person.role === 'employee' || isOwner)"
                       class="action-menu" @click="closeActionMenu">
@@ -722,20 +722,20 @@ async function save() {
               @click="taskFilter = view.id">{{ view.name }} <span v-if="view.count">{{ view.count }}</span></button>
           </div>
           <div v-if="catalogRows.length" class="table-wrap" role="region" :aria-label="heading.title" tabindex="0">
-            <table>
-              <thead><tr><th>Название</th><th>{{ tab === 'projects' ? 'Код' : 'Проект' }}</th><th>Статус</th><th>Действия</th></tr></thead>
-              <tbody>
-                  <tr v-for="item in catalogRows" :key="item.id">
-                  <td><strong>{{ item.name }}</strong><small v-if="tab === 'tasks'">{{ item.assignedEmployeeName ?? 'Без исполнителя' }}</small>
+            <table class="catalog-table" role="table" :aria-label="heading.title">
+              <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Название</th><th scope="col" role="columnheader">{{ tab === 'projects' ? 'Код' : 'Проект' }}</th><th scope="col" role="columnheader">Статус</th><th scope="col" role="columnheader">Действия</th></tr></thead>
+              <tbody role="rowgroup">
+                  <tr v-for="item in catalogRows" :key="item.id" role="row">
+                  <td class="catalog-name" role="cell"><strong>{{ item.name }}</strong><small v-if="tab === 'tasks'">{{ item.assignedEmployeeName ?? 'Без исполнителя' }}</small>
                     <small v-if="item.reviewNote && (isAdministrator || item.assignedEmployeeId === employee.id)"
                       class="review-note">{{ item.reviewNote }}</small></td>
-                  <td><span v-if="item.code || projectsById.get(item.projectId)?.code" class="project-key">{{ item.code ?? projectsById.get(item.projectId).code }}</span>{{ item.projectName }}</td>
-                  <td><span class="badge" :class="item.workflowState === 'submitted' || (item.isActive && item.reviewNote) ? 'below' : item.isActive || item.workflowState === 'accepted' ? 'met' : 'inactive'">
+                  <td class="catalog-meta" role="cell"><span v-if="item.code || projectsById.get(item.projectId)?.code" class="project-key">{{ item.code ?? projectsById.get(item.projectId).code }}</span>{{ item.projectName }}</td>
+                  <td class="catalog-status" role="cell"><span class="badge" :class="item.workflowState === 'submitted' || (item.isActive && item.reviewNote) ? 'below' : item.isActive || item.workflowState === 'accepted' ? 'met' : 'inactive'">
                     <i></i>{{ item.workflowState === 'accepted' ? 'Принята' : !item.isActive ? 'Неактивно' :
                       item.workflowState === 'submitted' ? 'На проверке' : item.reviewNote ? 'На доработке' :
                         tab === 'tasks' ? (isFreeTask(item) ? 'Свободна' : 'В работе') : 'Активен' }}
                   </span></td>
-                  <td><div class="row-actions">
+                  <td class="catalog-actions" role="cell"><div class="row-actions">
                     <button v-if="tab === 'tasks' && isFreeTask(item)" class="row-primary" :disabled="busy"
                       @click="claimTask(item)">Взять задачу</button>
                     <button v-if="tab === 'tasks' && item.isActive && item.workflowState === 'open' && item.assignedEmployeeId === employee.id" :disabled="busy"

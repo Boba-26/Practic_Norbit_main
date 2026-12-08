@@ -4,12 +4,18 @@
 
 **Стек:** C# / ASP.NET Core Web API, Entity Framework Core, SQLite, Vue 3 и Vite. Веб-интерфейс и API запускаются вместе.
 
-## Запуск на Windows
+## Запуск на Windows, macOS и Linux
 
-Нужны .NET SDK 8, Node.js 20 или 22 и npm. В PowerShell из папки «Практика Норбит» выполните:
+Нужны .NET SDK 8, Node.js 20 или 22 и npm. На Windows из папки «Практика Норбит» выполните в PowerShell 7:
 
 ```powershell
 pwsh -NoProfile -File ./Табель/Запустить.ps1
+```
+
+На macOS и Linux из той же папки выполните:
+
+```sh
+sh ./Табель/start.sh
 ```
 
 Если доступен только Windows PowerShell, выполните команды по очереди:
@@ -25,6 +31,10 @@ dotnet run --project src/TimeTracker.Api
 Оставьте терминал открытым. [Открыть Табель](http://localhost:5187/), [Swagger UI](http://localhost:5187/swagger/index.html), [OpenAPI JSON](http://localhost:5187/swagger/v1/swagger.json).
 
 При первом запуске SQLite-файл создаётся автоматически в каталоге API. Для повторного запуска после сборки Vue достаточно `dotnet run --project src/TimeTracker.Api` из этой папки.
+
+## Телефоны и планшеты
+
+На iOS, iPadOS и Android откройте HTTPS-адрес развёрнутого «Табеля» в браузере. Сервер работает на одном компьютере или хостинге, а все устройства используют одну базу. На телефоне проводки, задачи, проекты и сотрудники отображаются карточками. Адрес `localhost:5187` открывает сайт только на устройстве, где запущен сервер.
 
 ## Демонстрационные аккаунты и приёмка
 
@@ -67,7 +77,7 @@ dotnet run --project src/TimeTracker.Api
 
 При создании проводки можно прикрепить до трёх непустых файлов размером до 5 МиБ каждый. Файлы сохраняются вместе с проводкой и доступны её автору через кнопку «Файлы» в журнале.
 
-Справочники проектов и задач общие. Проводки принадлежат конкретному сотруднику. Проверки принадлежности, доступности задачи и лимита 24 часа выполняет API. Удаление справочной записи с зависимыми данными возвращает `409 Conflict`.
+Справочники проектов и задач общие. Проводки принадлежат конкретному сотруднику. Проверки принадлежности, доступности задачи и лимита 24 часа выполняет API. При удалении проекта или задачи сведения в старых проводках сохраняются.
 
 ## REST API
 
@@ -117,7 +127,7 @@ dotnet run --project tests/TimeTracker.Acceptance
 
 ```powershell
 docker build -t norbit-tabel .
-docker run --rm -p 5187:8080 -e Security__RequireHttps=false -v tabel-data:/app/data norbit-tabel
+docker run --rm -p 127.0.0.1:5187:8080 -e Bootstrap__OwnerPassword -e Security__RequireHttps=false -v tabel-data:/app/data norbit-tabel
 ```
 
-Флаг `Security__RequireHttps=false` нужен для локального HTTP. Для публичного HTTPS используйте значение по умолчанию. В Render укажите корень сервиса `Табель`, Dockerfile `./Dockerfile` и проверку готовности `/health`. Для долговременного хранения SQLite подключите постоянный том к `/app/data`. [Режимы хранения Render](https://render.com/docs/free)
+Перед запуском установите переменную `Bootstrap__OwnerPassword` в текущем терминале. Пример привязывает HTTP к локальному компьютеру. Для доступа с других устройств разверните контейнер за HTTPS и используйте настройку `Security__RequireHttps` по умолчанию. В Render укажите корень сервиса `Табель`, Dockerfile `./Dockerfile` и проверку готовности `/health`. Для хранения SQLite подключите постоянный том к `/app/data`. [Режимы хранения Render](https://render.com/docs/free)

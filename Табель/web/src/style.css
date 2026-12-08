@@ -167,10 +167,12 @@ dialog form { display: grid; gap: 14px; }
 .dialog-actions { justify-content: flex-end; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 
-@media (max-width: 740px) {
+@media (max-width: 900px) {
   .masthead { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 10px; padding: 10px 14px; }
-  .masthead nav { grid-row: 2; grid-column: 1 / -1; }
-  .masthead nav button { flex: 1; justify-content: center; padding-inline: 5px; }
+  .masthead nav { grid-row: 2; grid-column: 1 / -1; flex-wrap: wrap; }
+  .masthead nav button { flex: 1 1 0; min-width: 0; justify-content: center; padding-inline: 5px; }
+}
+@media (max-width: 740px) {
   .profile strong { max-width: 90px; }
   .content, .workspace-footer { width: calc(100% - 28px); }
   .auth-layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
@@ -188,14 +190,24 @@ dialog form { display: grid; gap: 14px; }
   .week-day strong { font-size: 1.3rem; }
   .week-hours { font-size: .68rem; }
   .week-hours i { margin-right: 2px; width: 5px; height: 5px; }
-  .entry-table, .entry-table tbody { display: block; }
-  .entry-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .entry-table tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: 5px 9px; border-top: 1px solid var(--rule); padding: 12px 14px; }
-  .entry-table td { min-width: 0; padding: 0; border-top: 0; }
+  .entry-table, .entry-table tbody, .catalog-table, .catalog-table tbody { display: block; }
+  .entry-table thead, .catalog-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .entry-table tbody tr, .catalog-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); align-items: center; gap: 5px 9px; border-top: 1px solid var(--rule); padding: 12px 14px; }
+  .entry-table td, .catalog-table td { min-width: 0; padding: 0; border-top: 0; }
   .entry-table .entry-date { grid-column: 1; color: var(--muted); font-size: .79rem; }
   .entry-table .hours { grid-column: 2; grid-row: 1; text-align: right; white-space: normal; }
   .entry-table .entry-task, .entry-table .description, .entry-table .entry-actions { grid-column: 1 / -1; }
   .entry-table .entry-actions button { min-height: 44px; padding-inline: 5px; }
+  .catalog-table .catalog-name, .catalog-table .catalog-actions { grid-column: 1 / -1; }
+  .catalog-table .catalog-meta { color: var(--muted); }
+  .catalog-table .catalog-status { justify-self: end; }
+  .catalog-table .catalog-status .badge { white-space: normal; text-align: center; }
+  .catalog-table .catalog-actions .row-actions:empty { display: none; }
+  .directory-login { font-family: ui-monospace, monospace; }
+  .shell .row-actions button, .action-menu summary { min-height: 44px; }
+  .action-options button { white-space: normal; }
+  input, select, dialog textarea { font-size: 16px; }
+  input[type=file] { max-width: 100%; }
 }
 @media (max-width: 375px) {
   .masthead nav button { min-width: 0; }
@@ -206,6 +218,8 @@ dialog form { display: grid; gap: 14px; }
   .date-control input { width: 132px; }
   .date-control .link-button { padding-inline: 5px; }
   .week-hours > span { display: none; }
+  .profile .profile-button { padding-inline: 5px; }
+  .profile strong { max-width: 76px; }
 }
 
 .profile-button { display: flex; align-items: center; gap: 7px; padding: 3px 5px; background: transparent; border-color: transparent; text-align: left; min-width: 0; }

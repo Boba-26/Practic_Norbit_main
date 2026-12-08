@@ -6,7 +6,11 @@ on:
     paths: ['Табель/**', '.github/workflows/tabel.yml']
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: Табель
@@ -24,15 +28,41 @@ jobs:
       - run: npm run build --prefix web
       - run: dotnet build TimeTracker.sln --configuration Release
       - name: Проверка через HTTP
+        shell: pwsh
         env:
           ConnectionStrings__TimeTracker: Data Source=timetracker-test.db;Foreign Keys=True
+          ASPNETCORE_ENVIRONMENT: Development
+          Demo__Enabled: 'true'
+          Demo__SeedData: 'true'
         run: |
-          dotnet run --project src/TimeTracker.Api --configuration Release --no-build > api.log 2>&1 &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
-          for attempt in {1..30}; do
-            if curl -fsS http://localhost:5187/health; then break; fi
-            sleep 1
-          done
-          dotnet run --project tests/TimeTracker.Acceptance --configuration Release --no-build || (cat api.log; exit 1)
-      - run: docker build -t norbit-tabel .
+          $options = @{
+            FilePath = 'dotnet'
+            ArgumentList = @('bin/Release/net8.0/TimeTracker.Api.dll', '--urls', 'http://127.0.0.1:5187')
+            WorkingDirectory = (Resolve-Path 'src/TimeTracker.Api').Path
+            RedirectStandardOutput = (Join-Path $PWD 'api.log')
+            RedirectStandardError = (Join-Path $PWD 'api-error.log')
+            PassThru = $true
+          }
+          if ($IsWindows) { $options.WindowStyle = 'Hidden' }
+          $server = Start-Process @options
+          try {
+            $ready = $false
+            for ($attempt = 0; $attempt -lt 30 -and -not $server.HasExited; $attempt++) {
+              try {
+                $ready = (Invoke-WebRequest 'http://127.0.0.1:5187/health' -TimeoutSec 2).StatusCode -eq 200
+                if ($ready) { break }
+              } catch {
+                Start-Sleep -Seconds 1
+              }
+            }
+            if (-not $ready) { throw 'Проверочный API не запустился.' }
+            dotnet run --project tests/TimeTracker.Acceptance --configuration Release --no-build -- http://127.0.0.1:5187
+            if ($LASTEXITCODE -ne 0) { throw 'HTTP-проверки завершились с ошибкой.' }
+          } catch {
+            Get-Content api.log, api-error.log
+            throw
+          } finally {
+            if (-not $server.HasExited) { Stop-Process -InputObject $server }
+          }
+      - if: runner.os == 'Linux'
+        run: docker build -t norbit-tabel .
